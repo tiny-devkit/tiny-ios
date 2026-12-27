@@ -1,0 +1,27 @@
+{
+  "name": "@tiny-devkit/host-ios",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "iOS host frontend package: JavaScriptCore service engine and WKWebView host/render bundles",
+  "scripts": {
+    "build": "vite build --mode service && vite build --mode web",
+    "build:service": "vite build --mode service",
+    "build:web": "vite build --mode web",
+    "dev": "vite --mode web",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@tiny-devkit/bridge": "^1.0.0",
+    "@tiny-devkit/runtime": "^1.0.0",
+    "@tiny-devkit/api": "^1.0.0",
+    "@tiny-devkit/host-web": "^1.0.0",
+    "@tiny-devkit/components-skyline": "^0.1.0",
+    "glass-easel": "1.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^6.0.3",
+    "vite": "^5.4.21"
+  }
+}

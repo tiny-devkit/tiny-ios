@@ -1,0 +1,26 @@
+{
+  "name": "tiny-ios",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TinyKit iOS Swift Package, TinyHost sample app, and @tiny-devkit/host-ios bundles",
+  "scripts": {
+    "build:host": "pnpm --filter @tiny-devkit/host-ios build",
+    "ios:assets": "node scripts/build.mjs",
+    "ios:host-core": "node scripts/build-host-core-ffi.mjs",
+    "ios:flutter": "node scripts/build-flutter-framework.mjs",
+    "ios:tinykit:test": "node scripts/test-tinykit.mjs",
+    "ios:smoke:jsc": "node scripts/smoke-service.mjs demo",
+    "ios:device": "node scripts/device.mjs",
+    "ios:sim": "node scripts/sim.mjs",
+    "release:tinykit": "node scripts/package-tinykit.mjs"
+  },
+  "devDependencies": {
+    "@tiny-devkit/compiler": "^0.1.0",
+    "esbuild": "^0.21.5"
+  },
+  "packageManager": "pnpm@12.30.1",
+  "engines": {
+    "node": ">=24",
+    "pnpm": ">=12"
+  }
+}
