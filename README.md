@@ -12,7 +12,7 @@ TinyKit 复用 `@tiny-devkit/runtime`、`@tiny-devkit/bridge`、`@tiny-devkit/ho
 
 ## Skyline 渲染（跨端 Flutter 层 + iOS 宿主）
 
-Dart/Flutter 渲染层位于 [`tiny-devkit/tiny`](https://github.com/tiny-devkit/tiny) 仓库的 [`renderers/skyline-flutter`](https://github.com/tiny-devkit/tiny/tree/next/renderers/skyline-flutter)（[ADR-0036](https://github.com/tiny-devkit/tiny/blob/next/docs/adr/0036-skyline-render-object-and-ffi.md)），iOS（`Sources/TinyKit/Skyline/`）、Android 与桌面端 Electron Headless Flutter Embedder 复用同一份 Dart 模块与同一套纯 C ABI（`native/skyline-ffi`）。
+Dart/Flutter 渲染层位于 [`tiny-devkit/tiny`](https://github.com/tiny-devkit/tiny) 仓库的 [`renderers/skyline-flutter`](https://github.com/tiny-devkit/tiny/tree/main/renderers/skyline-flutter)（[ADR-0036](https://github.com/tiny-devkit/tiny/blob/main/docs/adr/0036-skyline-render-object-and-ffi.md)），iOS（`Sources/TinyKit/Skyline/`）、Android 与桌面端 Electron Headless Flutter Embedder 复用同一份 Dart 模块与同一套纯 C ABI（`native/skyline-ffi`）。
 
 iOS Skyline 页面（如 `parity-demo` 中声明 `renderer: "skyline"` 的页面）在 `SkylineRenderSurface` 内嵌 `FlutterEngine` + `FlutterViewController`（entrypoint `skylineLiveMain`），彻底取代早期的 DisplayList JSON + `MethodChannel` 路径：
 
