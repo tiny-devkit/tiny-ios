@@ -4,5 +4,25 @@
 <dict>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Tiny Explorer uses the camera to scan tiny dev --lan QR codes.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Tiny Explorer connects to your local tiny dev server over LAN for live preview and HMR.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.tiny.host.explorer</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>tiny</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

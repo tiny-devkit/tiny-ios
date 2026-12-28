@@ -4,19 +4,21 @@ import UIKit
 
 @MainActor
 public final class TinyProgram: ObservableObject {
-  public let app: AppInfo
+  @Published public private(set) var app: AppInfo
   let smoke: Bool
   public let systemInfo: HostSystemInfo
   let runtimeRoot: URL
-  let appRoot: URL
+  var appRoot: URL
 
   @Published public private(set) var uiState: HostUIState?
   @Published public private(set) var loading = true
   @Published public private(set) var errorMessage: String?
   @Published public private(set) var exitRequested = false
+  @Published public private(set) var isTracing = false
 
   private var nativeRuntime: HostCoreRuntime?
   private var nativeContainer: UIView?
+  private var traceOnLaunch: Bool
   private var started = false
   private var closed = false
   private var lastVisible = true
@@ -24,9 +26,16 @@ public final class TinyProgram: ObservableObject {
 
   public var isClosed: Bool { closed }
 
-  public init(app: AppInfo, runtimeRoot: URL, appRoot: URL, smoke: Bool = false) {
+  public init(
+    app: AppInfo,
+    runtimeRoot: URL,
+    appRoot: URL,
+    smoke: Bool = false,
+    traceOnLaunch: Bool = false
+  ) {
     self.app = app
     self.smoke = smoke
+    self.traceOnLaunch = traceOnLaunch
     self.systemInfo = HostSystemInfo.current()
     self.runtimeRoot = runtimeRoot
     self.appRoot = appRoot
@@ -34,12 +43,18 @@ public final class TinyProgram: ObservableObject {
 
   /// Use the runtime assets bundled with TinyKit and the host-provided app
   /// directory (`apps/<id>/...`).
-  public convenience init(app: AppInfo, appRoot: URL, smoke: Bool = false) {
+  public convenience init(
+    app: AppInfo,
+    appRoot: URL,
+    smoke: Bool = false,
+    traceOnLaunch: Bool = false
+  ) {
     self.init(
       app: app,
       runtimeRoot: TinyRuntimeAssets.runtimeRoot,
       appRoot: appRoot,
-      smoke: smoke
+      smoke: smoke,
+      traceOnLaunch: traceOnLaunch
     )
   }
 
@@ -70,10 +85,14 @@ public final class TinyProgram: ObservableObject {
       appRoot: appRoot,
       container: container,
       smoke: smoke,
+      traceOnLaunch: traceOnLaunch,
       hostInfo: systemInfo,
       viewportSize: viewportSize
     )
     nativeRuntime = runtime
+    if traceOnLaunch {
+      isTracing = true
+    }
     runtime.onExitRequest = { [weak self] in self?.requestExit() }
     runtime.onRestartRequest = { [weak self] in self?.restart() }
     runtime.onUIState = { [weak self] state in
@@ -121,6 +140,28 @@ public final class TinyProgram: ObservableObject {
     nativeRuntime?.switchTab(index: index)
   }
 
+  public func share(type: String = "appMessage") {
+    nativeRuntime?.share(type: type, from: "menu")
+  }
+
+  public func reLaunchHome() {
+    nativeRuntime?.reLaunchHome()
+  }
+
+  public func startTrace() {
+    nativeRuntime?.startTrace()
+    isTracing = true
+  }
+
+  public func stopTrace() {
+    nativeRuntime?.stopTrace()
+    isTracing = false
+  }
+
+  public func exportTrace() -> Any? {
+    nativeRuntime?.exportTraceObject()
+  }
+
   public func setVisible(_ visible: Bool) {
     guard !closed else { return }
     guard visible != lastVisible else { return }
@@ -140,22 +181,54 @@ public final class TinyProgram: ObservableObject {
   }
 
   public func restart() {
+    reload()
+  }
+
+  public func reload(
+    app newApp: AppInfo? = nil,
+    appRoot newAppRoot: URL? = nil,
+    traceOnLaunch newTraceOnLaunch: Bool? = nil
+  ) {
     guard !closed else { return }
+    if let newApp { self.app = newApp }
+    if let newAppRoot { self.appRoot = newAppRoot }
+    let nextTraceOnLaunch = newTraceOnLaunch ?? self.isTracing
+    self.traceOnLaunch = nextTraceOnLaunch
     nativeRuntime?.close()
     nativeRuntime = nil
-    nativeContainer?.removeFromSuperview()
-    nativeContainer = nil
+    isTracing = false
+    errorMessage = nil
+    loading = true
     started = false
-    _ = makeNativeView()
+    if let container = nativeContainer {
+      for subview in container.subviews {
+        subview.removeFromSuperview()
+      }
+      startIfNeeded()
+    } else {
+      _ = makeNativeView()
+    }
   }
 
   public func close() {
     guard !closed else { return }
     closed = true
+    isTracing = false
     nativeRuntime?.close()
     nativeRuntime = nil
     nativeContainer?.removeFromSuperview()
     nativeContainer = nil
+  }
+
+  public func closeAndExportTrace() -> Any? {
+    guard !closed else { return nil }
+    closed = true
+    isTracing = false
+    let exported = nativeRuntime?.closeAndExportTrace()
+    nativeRuntime = nil
+    nativeContainer?.removeFromSuperview()
+    nativeContainer = nil
+    return exported
   }
 
   private func reportError(_ message: String) {

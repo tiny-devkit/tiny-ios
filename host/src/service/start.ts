@@ -145,6 +145,19 @@ export function startTinyService(app: TinyIOSApp): void {
         ),
       }),
       skylineBackend: createIosSkylineNativeBackend(host),
+      nowUs: () => {
+        if (
+          typeof performance !== 'undefined'
+          && typeof performance.timeOrigin === 'number'
+          && performance.timeOrigin > 1e12
+        ) {
+          const elapsed = performance.now()
+          if (elapsed >= 0 && elapsed < 1e11) {
+            return (performance.timeOrigin + elapsed) * 1000
+          }
+        }
+        return Date.now() * 1000
+      },
       maxPageStack: 10,
       loadTemplates,
       loadStyle: (stylePath) => app.styles[stylePath] ?? '',

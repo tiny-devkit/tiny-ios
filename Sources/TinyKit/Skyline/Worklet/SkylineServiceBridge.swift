@@ -74,8 +74,35 @@ enum SkylineServiceBridge {
   }
 
   private static func installSkylineBackendGlobals(in context: JSContext) {
-    let applyOps: @convention(block) (String, String) -> Void = { pageId, opsJson in
-      SkylineEnginePool.shared.applyOrQueueOps(pageId: pageId, opsJson: opsJson)
+    // Zero-JSON TypedArray pointer handoff via JavaScriptCore C API (ADR-0037 Phase 2B).
+    let applyOpsBinary: @convention(block) (String, JSValue) -> Void = { pageId, jsBytes in
+      guard let ctxRef = jsBytes.context?.jsGlobalContextRef,
+            let valRef = jsBytes.jsValueRef
+      else { return }
+      var exc: JSValueRef?
+      guard let objRef = JSValueToObject(ctxRef, valRef, &exc), exc == nil else { return }
+      let byteLen = JSObjectGetTypedArrayByteLength(ctxRef, objRef, &exc)
+      guard exc == nil, byteLen > 0 else { return }
+      let byteOffset = JSObjectGetTypedArrayByteOffset(ctxRef, objRef, &exc)
+      guard exc == nil, let basePtr = JSObjectGetTypedArrayBytesPtr(ctxRef, objRef, &exc), exc == nil else {
+        return
+      }
+      let slicePtr = basePtr.advanced(by: byteOffset)
+      if let route = SkylineEnginePool.shared.resolvePageRoute(pageId: pageId) {
+        // Hot path: zero-copy direct pointer into Rust `tiny_skyline_page_apply_ops_binary`.
+        _ = tiny_skyline_page_apply_ops_binary(
+          route.windowId,
+          route.numericPageId,
+          slicePtr.assumingMemoryBound(to: UInt8.self),
+          byteLen
+        )
+      } else {
+        // Pre-mount queue: copy only when page surface has not attached yet.
+        SkylineEnginePool.shared.applyOrQueueOpsBinary(
+          pageId: pageId,
+          tsnoData: Data(bytes: slicePtr, count: byteLen)
+        )
+      }
     }
     let clearStyles: @convention(block) (String) -> Void = { pageId in
       guard let route = SkylineEnginePool.shared.resolvePageRoute(pageId: pageId) else { return }
@@ -92,11 +119,11 @@ enum SkylineServiceBridge {
       }
     }
     let flushPage: @convention(block) (String) -> Void = { _ in
-      // `tiny_skyline_page_apply_ops_json` already triggers the thread-safe
+      // `tiny_skyline_page_apply_ops_binary` already triggers the thread-safe
       // `NativeCallable.listener` `schedule_frame` callback.
     }
 
-    context.setObject(applyOps, forKeyedSubscript: "__tinySkylineApplyOps" as NSString)
+    context.setObject(applyOpsBinary, forKeyedSubscript: "__tinySkylineApplyOpsBinary" as NSString)
     context.setObject(clearStyles, forKeyedSubscript: "__tinySkylineClearStyles" as NSString)
     context.setObject(appendStyle, forKeyedSubscript: "__tinySkylineAppendStyle" as NSString)
     context.setObject(flushPage, forKeyedSubscript: "__tinySkylineFlush" as NSString)

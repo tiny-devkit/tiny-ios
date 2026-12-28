@@ -71,47 +71,46 @@ final class TinyKitTests: XCTestCase {
       TINY_SKYLINE_OK
     )
 
-    let opsJson = Array("""
-      [
-        {"op":"createElement","id":"root","tag":"page","stylingName":"page"},
-        {"op":"setRoot","id":"root"},
-        {"op":"setStyleScope","id":"root","styleScope":1},
-        {"op":"createElement","id":"card","tag":"view","stylingName":"view"},
-        {"op":"setStyleScope","id":"card","styleScope":1},
-        {"op":"addClass","id":"card","value":"card","scope":1},
-        {"op":"createElement","id":"txt","tag":"text","stylingName":"text"},
-        {"op":"setStyleScope","id":"txt","styleScope":1},
-        {"op":"createText","id":"t1","text":"Hello "},
-        {"op":"createElement","id":"sp","tag":"span","stylingName":"span"},
-        {"op":"setStyleScope","id":"sp","styleScope":1},
-        {"op":"addClass","id":"sp","value":"accent","scope":1},
-        {"op":"createText","id":"t2","text":"iOS Skyline"},
-        {"op":"appendChild","parent":"sp","child":"t2"},
-        {"op":"appendChild","parent":"txt","child":"t1"},
-        {"op":"appendChild","parent":"txt","child":"sp"},
-        {"op":"appendChild","parent":"card","child":"txt"},
-        {"op":"createElement","id":"sv","tag":"scroll-view","stylingName":"scroll-view"},
-        {"op":"setStyleScope","id":"sv","styleScope":1},
-        {"op":"addClass","id":"sv","value":"sv","scope":1},
-        {"op":"setAttribute","id":"sv","name":"scroll-y","value":true},
-        {"op":"createElement","id":"i1","tag":"view","stylingName":"view"},
-        {"op":"setStyleScope","id":"i1","styleScope":1},
-        {"op":"addClass","id":"i1","value":"item","scope":1},
-        {"op":"createElement","id":"i2","tag":"view","stylingName":"view"},
-        {"op":"setStyleScope","id":"i2","styleScope":1},
-        {"op":"addClass","id":"i2","value":"item","scope":1},
-        {"op":"appendChild","parent":"sv","child":"i1"},
-        {"op":"appendChild","parent":"sv","child":"i2"},
-        {"op":"createElement","id":"pan","tag":"pan-gesture-handler","stylingName":"pan-gesture-handler"},
-        {"op":"setAttribute","id":"pan","name":"tag","value":"ios-pan"},
-        {"op":"appendChild","parent":"pan","child":"card"},
-        {"op":"appendChild","parent":"root","child":"pan"},
-        {"op":"appendChild","parent":"root","child":"sv"}
-      ]
-      """.utf8)
+    // Encode the same composed tree as a binary TSNO v1 batch (ADR-0037 Phase 2B).
+    let tsnoBytes = Self.encodeTsno([
+      ["op": "createElement", "id": "root", "tag": "page", "stylingName": "page"],
+      ["op": "setRoot", "id": "root"],
+      ["op": "setStyleScope", "id": "root", "styleScope": 1],
+      ["op": "createElement", "id": "card", "tag": "view", "stylingName": "view"],
+      ["op": "setStyleScope", "id": "card", "styleScope": 1],
+      ["op": "addClass", "id": "card", "value": "card", "scope": 1],
+      ["op": "createElement", "id": "txt", "tag": "text", "stylingName": "text"],
+      ["op": "setStyleScope", "id": "txt", "styleScope": 1],
+      ["op": "createText", "id": "t1", "text": "Hello "],
+      ["op": "createElement", "id": "sp", "tag": "span", "stylingName": "span"],
+      ["op": "setStyleScope", "id": "sp", "styleScope": 1],
+      ["op": "addClass", "id": "sp", "value": "accent", "scope": 1],
+      ["op": "createText", "id": "t2", "text": "iOS Skyline"],
+      ["op": "appendChild", "parent": "sp", "child": "t2"],
+      ["op": "appendChild", "parent": "txt", "child": "t1"],
+      ["op": "appendChild", "parent": "txt", "child": "sp"],
+      ["op": "appendChild", "parent": "card", "child": "txt"],
+      ["op": "createElement", "id": "sv", "tag": "scroll-view", "stylingName": "scroll-view"],
+      ["op": "setStyleScope", "id": "sv", "styleScope": 1],
+      ["op": "addClass", "id": "sv", "value": "sv", "scope": 1],
+      ["op": "setAttribute", "id": "sv", "name": "scroll-y", "value": true],
+      ["op": "createElement", "id": "i1", "tag": "view", "stylingName": "view"],
+      ["op": "setStyleScope", "id": "i1", "styleScope": 1],
+      ["op": "addClass", "id": "i1", "value": "item", "scope": 1],
+      ["op": "createElement", "id": "i2", "tag": "view", "stylingName": "view"],
+      ["op": "setStyleScope", "id": "i2", "styleScope": 1],
+      ["op": "addClass", "id": "i2", "value": "item", "scope": 1],
+      ["op": "appendChild", "parent": "sv", "child": "i1"],
+      ["op": "appendChild", "parent": "sv", "child": "i2"],
+      ["op": "createElement", "id": "pan", "tag": "pan-gesture-handler", "stylingName": "pan-gesture-handler"],
+      ["op": "setAttribute", "id": "pan", "name": "tag", "value": "ios-pan"],
+      ["op": "appendChild", "parent": "pan", "child": "card"],
+      ["op": "appendChild", "parent": "root", "child": "pan"],
+      ["op": "appendChild", "parent": "root", "child": "sv"],
+    ])
     XCTAssertEqual(
-      opsJson.withUnsafeBufferPointer { buf in
-        tiny_skyline_page_apply_ops_json(winId, 1, buf.baseAddress, buf.count)
+      tsnoBytes.withUnsafeBufferPointer { buf in
+        tiny_skyline_page_apply_ops_binary(winId, 1, buf.baseAddress, buf.count)
       },
       TINY_SKYLINE_OK
     )
@@ -1376,5 +1375,110 @@ final class TinyKitTests: XCTestCase {
     let size = attributed.size()
     XCTAssertGreaterThan(size.width, 0)
     XCTAssertGreaterThan(size.height, 0)
+  }
+
+  /// Minimal TSNO v1 encoder for Swift unit tests verifying `tiny_skyline_page_apply_ops_binary`.
+  private static func encodeTsno(_ ops: [[String: Any]]) -> [UInt8] {
+    var body: [UInt8] = []
+    var strings: [String] = []
+    var strIdx: [String: UInt32] = [:]
+
+    func u8(_ v: UInt8) { body.append(v) }
+    func u32(_ v: UInt32) {
+      var le = v.littleEndian
+      withUnsafeBytes(of: &le) { body.append(contentsOf: $0) }
+    }
+    func i32(_ v: Int32) {
+      var le = v.littleEndian
+      withUnsafeBytes(of: &le) { body.append(contentsOf: $0) }
+    }
+    func intern(_ s: String) -> UInt32 {
+      if let idx = strIdx[s] { return idx }
+      let idx = UInt32(strings.count)
+      strings.append(s)
+      strIdx[s] = idx
+      return idx
+    }
+    func str(_ s: String) { u32(intern(s)) }
+    func optStr(_ s: String?) {
+      if let s { str(s) } else { u32(UInt32.max) }
+    }
+
+    for op in ops {
+      let kind = op["op"] as? String ?? ""
+      switch kind {
+      case "createElement":
+        u8(0x01)
+        str(op["id"] as? String ?? "")
+        str(op["tag"] as? String ?? "")
+        optStr(op["stylingName"] as? String)
+        u32(0) // scopes
+        u32(0) // scopeChain
+      case "createText":
+        u8(0x02)
+        str(op["id"] as? String ?? "")
+        str(op["text"] as? String ?? "")
+      case "setRoot":
+        u8(0x06)
+        str(op["id"] as? String ?? "")
+      case "appendChild":
+        u8(0x10)
+        str(op["parent"] as? String ?? "")
+        str(op["child"] as? String ?? "")
+      case "setStyleScope":
+        u8(0x27)
+        str(op["id"] as? String ?? "")
+        u32(UInt32(op["styleScope"] as? Int ?? 0))
+        u8(0)
+        u32(0)
+        u32(0)
+      case "addClass":
+        u8(0x28)
+        str(op["id"] as? String ?? "")
+        str(op["value"] as? String ?? "")
+        if let scope = op["scope"] as? Int {
+          u8(1)
+          u32(UInt32(scope))
+        } else {
+          u8(0)
+          u32(0)
+        }
+      case "setAttribute":
+        u8(0x20)
+        str(op["id"] as? String ?? "")
+        str(op["name"] as? String ?? "")
+        let val = op["value"]
+        if let b = val as? Bool {
+          u8(b ? 3 : 2)
+        } else if let n = val as? Int {
+          u8(4)
+          i32(Int32(n))
+        } else if let s = val as? String {
+          u8(6)
+          str(s)
+        } else {
+          u8(0)
+        }
+      default:
+        break
+      }
+    }
+
+    let stOff = UInt32(16 + body.count)
+    var out: [UInt8] = [0x54, 0x53, 0x4E, 0x4F, 0x01, 0x00, 0x01, 0x00]
+    var opCount = UInt32(ops.count).littleEndian
+    var stOffLE = stOff.littleEndian
+    withUnsafeBytes(of: &opCount) { out.append(contentsOf: $0) }
+    withUnsafeBytes(of: &stOffLE) { out.append(contentsOf: $0) }
+    out.append(contentsOf: body)
+    var stCount = UInt32(strings.count).littleEndian
+    withUnsafeBytes(of: &stCount) { out.append(contentsOf: $0) }
+    for s in strings {
+      let utf8 = Array(s.utf8)
+      var len = UInt32(utf8.count).littleEndian
+      withUnsafeBytes(of: &len) { out.append(contentsOf: $0) }
+      out.append(contentsOf: utf8)
+    }
+    return out
   }
 }

@@ -15,6 +15,8 @@ final class SkylineEnginePool {
 
   private var engineGroup = FlutterEngineGroup(name: "tiny.skyline.group", project: nil)
   private var engineGroupNeedsReset = false
+  private var tracingEnabled = false
+  private var drainedSpansBuffer: [[String: Any]] = []
   let router = SkylinePageRouter()
 
   private init() {
@@ -43,6 +45,9 @@ final class SkylineEnginePool {
       engineGroup = FlutterEngineGroup(name: "tiny.skyline.group", project: nil)
       engineGroupNeedsReset = false
     }
+    if tracingEnabled {
+      _ = tiny_skyline_trace_set_enabled(winId, 1)
+    }
     let options = FlutterEngineGroupOptions()
     options.entrypoint = "skylineLiveMain"
     var comps = URLComponents()
@@ -57,6 +62,10 @@ final class SkylineEnginePool {
       windowId: winId,
       engine: engine,
       bounds: bounds,
+      onWillDestroy: { [weak self] in
+        guard let self, self.tracingEnabled else { return }
+        self.drainedSpansBuffer.append(contentsOf: self.drainWindowSpans(winId))
+      },
       onDestroy: { [weak self] in
         self?.markEngineGroupNeedsReset()
       }
@@ -79,7 +88,37 @@ final class SkylineEnginePool {
     router.resolve(pageId: pageId)
   }
 
-  func applyOrQueueOps(pageId: String, opsJson: String) {
-    router.applyOrQueueOps(pageId: pageId, opsJson: opsJson)
+  func applyOrQueueOpsBinary(pageId: String, tsnoData: Data) {
+    router.applyOrQueueOpsBinary(pageId: pageId, tsnoData: tsnoData)
+  }
+
+  func setTracingEnabled(_ enabled: Bool) {
+    tracingEnabled = enabled
+    if enabled {
+      drainedSpansBuffer.removeAll()
+    }
+    let flag: UInt8 = enabled ? 1 : 0
+    for winId in router.activeWindowIds() {
+      _ = tiny_skyline_trace_set_enabled(winId, flag)
+    }
+  }
+
+  func drainTraceSpans() -> [[String: Any]] {
+    var all = drainedSpansBuffer
+    drainedSpansBuffer.removeAll()
+    for winId in router.activeWindowIds() {
+      all.append(contentsOf: drainWindowSpans(winId))
+    }
+    return all
+  }
+
+  private func drainWindowSpans(_ winId: UInt32) -> [[String: Any]] {
+    guard let raw = skylineReadOwnedRustString({ outPtr, outLen in
+      tiny_skyline_trace_drain_json(winId, outPtr, outLen)
+    }),
+    let data = raw.data(using: .utf8),
+    let spans = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
+    else { return [] }
+    return spans
   }
 }

@@ -361,9 +361,10 @@ export function installHostShims(): void {
   }
 
   if (typeof host.performance !== 'object' || host.performance === null) {
+    const origin = Date.now()
     host.performance = {
-      now: () => Date.now(),
-      timeOrigin: Date.now(),
+      now: () => Date.now() - origin,
+      timeOrigin: origin,
       mark() {},
       measure() {},
       clearMarks() {},

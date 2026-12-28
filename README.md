@@ -303,3 +303,11 @@ Canvas smoke 额外采样真实 canvas 像素：
 ```
 
 截图保存在 `.artifacts/`（不提交）。`pnpm ios:smoke:jsc` 在 macOS 的 `jsc` 里启动真实 `service-engine.js` + app-data，验证 JSCore 侧的 `runtime.bootstrap`。
+
+## 真机性能基线（ADR-0037）
+
+iPhone 14 Pro Max 上通过 Tiny Explorer「冷启录制」采集的 `parity-demo`（61 页双渲染基准）完整生命周期 Perfetto Trace 与 **WebView vs Skyline** 实测对比见 [docs/perf-baseline.md](docs/perf-baseline.md)（原始 4 泳道 trace 位于 [docs/benchmarks/ios-14pm-parity-demo-lifecycle.perfetto.json](docs/benchmarks/ios-14pm-parity-demo-lifecycle.perfetto.json)）：
+
+- 冷启动到首页落屏：**~276 ms**（`host.containerLaunch` 45 ms + `host.bootstrap` 54 ms + `host.pageBoot` 147 ms + `dom.mountServicePage` 20 ms）；
+- 二级页打开对比：WebView `host.pageBoot` **87~94 ms**（总计 ~120~131 ms） vs Skyline `host.pageBoot` **16~26 ms**（总计 ~48~59 ms）；
+- 二进制管线：`tsno.encode` 均 0.36 ms、`tsno.decode` 均 0.35 ms、Rust `skyline.apply_ops_binary` 均 0.06 ms、`skyline.render_commit`（596 次）均 0.72 ms。

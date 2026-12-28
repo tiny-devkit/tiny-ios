@@ -33,6 +33,47 @@ export function evaluateSource(source: string, name: string): void {
   }
 }
 
+function bytesToBase64(bytes: Uint8Array): string {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+  let out = ''
+  for (let i = 0; i < bytes.length; i += 3) {
+    const a = bytes[i]!
+    const b = i + 1 < bytes.length ? bytes[i + 1]! : 0
+    const c = i + 2 < bytes.length ? bytes[i + 2]! : 0
+    const n = (a << 16) | (b << 8) | c
+    out += alphabet[(n >> 18) & 63]!
+    out += alphabet[(n >> 12) & 63]!
+    out += i + 1 < bytes.length ? alphabet[(n >> 6) & 63]! : '='
+    out += i + 2 < bytes.length ? alphabet[n & 63]! : '='
+  }
+  return out
+}
+
+function serializeNativeFrame(frame: TransportFrame): string {
+  if (!frame.attachments || frame.attachments.length === 0) {
+    return JSON.stringify(frame)
+  }
+  const encoded = frame.attachments.map(bytesToBase64)
+  const messages = frame.messages.map((message) => {
+    if (
+      message.payload
+      && typeof message.payload === 'object'
+      && !Array.isArray(message.payload)
+      && 'nodeOpsAttachment' in (message.payload as Record<string, unknown>)
+    ) {
+      return {
+        ...message,
+        payload: {
+          ...(message.payload as Record<string, unknown>),
+          _tsnoB64: encoded,
+        },
+      }
+    }
+    return message
+  })
+  return JSON.stringify({ protocolVersion: frame.protocolVersion, messages })
+}
+
 export function createNativeTransport(host: HostGlobal): Transport {
   let listener: ((frame: TransportFrame) => void) | undefined
   const pending: string[] = []
@@ -54,7 +95,7 @@ export function createNativeTransport(host: HostGlobal): Transport {
       if (typeof host.__tinySend !== 'function') {
         throw new Error('The native service bridge is not installed')
       }
-      host.__tinySend(JSON.stringify(frame))
+      host.__tinySend(serializeNativeFrame(frame))
     },
     close() {
       listener = undefined

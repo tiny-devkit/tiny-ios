@@ -66,12 +66,16 @@ if (parityDemoDir && fs.existsSync(path.join(parityDemoDir, 'app.json'))) {
 
 const requiredBuilds = []
 
+const DEFAULT_APPS = ['parity-demo']
 const requestedApps = process.argv.slice(2).filter((arg) => !arg.startsWith('--'))
+const includeAll = process.argv.includes('--all')
 const skipCompile = process.argv.includes('--skip-compile')
 const skipPackages = process.argv.includes('--skip-packages')
-const apps = requestedApps.length > 0
-  ? APP_DEFS.filter((app) => requestedApps.includes(app.id))
-  : APP_DEFS
+const apps = includeAll
+  ? APP_DEFS
+  : requestedApps.length > 0
+    ? APP_DEFS.filter((app) => requestedApps.includes(app.id))
+    : APP_DEFS.filter((app) => DEFAULT_APPS.includes(app.id))
 
 if (apps.length === 0) {
   console.error(`Unknown app id. Available: ${APP_DEFS.map((app) => app.id).join(', ')}`)

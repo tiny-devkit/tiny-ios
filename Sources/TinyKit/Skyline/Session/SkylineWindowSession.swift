@@ -59,6 +59,7 @@ final class SkylineWindowSession {
   let workletEngine = SkylineWorkletJSCoreEngine()
   let textureHost: SkylineTextureHost
 
+  private var onWillDestroy: (() -> Void)?
   private var onDestroy: (() -> Void)?
   private var nextNumericPageId: UInt32 = 1
   private var pages: [UInt32: WeakSkylineEventSink] = [:]
@@ -72,10 +73,12 @@ final class SkylineWindowSession {
     windowId: UInt32,
     engine: FlutterEngine,
     bounds: CGRect,
+    onWillDestroy: (() -> Void)? = nil,
     onDestroy: (() -> Void)? = nil
   ) {
     self.windowId = windowId
     self.engine = engine
+    self.onWillDestroy = onWillDestroy
     self.onDestroy = onDestroy
     let vc = FlutterViewController(engine: engine, nibName: nil, bundle: nil)
     self.viewController = vc
@@ -202,6 +205,9 @@ final class SkylineWindowSession {
   func destroy() {
     guard !disposed else { return }
     disposed = true
+    let notifyWillDestroy = onWillDestroy
+    onWillDestroy = nil
+    notifyWillDestroy?()
     pages.removeAll()
     pageStackOrder.removeAll()
     visiblePageIds.removeAll()
