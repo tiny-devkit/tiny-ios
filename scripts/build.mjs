@@ -14,7 +14,7 @@ const generatedDir = path.join(iosDir, 'Generated')
 const buildDir = path.join(iosDir, '.build')
 const appsDir = path.join(generatedDir, 'apps')
 const runtimeResourcesDir = path.join(iosDir, 'Sources/TinyKit/Resources/Runtime')
-const packageDist = path.join(iosDir, 'hosts/ios/dist')
+const packageDist = path.join(iosDir, 'host/dist')
 const webDist = path.join(packageDist, 'web')
 const serviceDist = path.join(packageDist, 'service')
 

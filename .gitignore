@@ -8,7 +8,7 @@ node_modules/
 .swiftpm/
 Generated/
 Vendor/
-hosts/ios/dist/
+host/dist/
 Sources/TinyKit/HostCoreGenerated/
 Sources/tiny_host_core_ffiFFI/include/*.h
 Sources/TinyKit/Resources/Runtime/*

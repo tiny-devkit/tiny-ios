@@ -39,7 +39,7 @@ ios/                               iOS 宿主
   test/service.html                浏览器 smoke 用的 dev service harness（不随 iOS app 发布）
   Generated/                       fixture app 数据（gitignored；service/render 资源在 TinyKit 里）
 
-hosts/ios/                         iOS 的前端标准包（pnpm workspace）
+host/                              iOS 的前端标准包（pnpm workspace）
   package.json                     @tiny-devkit/host-ios
   tsconfig.json
   vite.config.ts                   一个配置，两种 --mode
@@ -54,7 +54,7 @@ hosts/ios/                         iOS 的前端标准包（pnpm workspace）
     web/{render.html,assets}       vite build --mode web
 ```
 
-`hosts/ios` 是一个标准前端包：`pnpm --filter @tiny-devkit/host-ios build` 会依次构建 service 和 web 两个产物，
+`host/` 是一个标准前端包：`pnpm --filter @tiny-devkit/host-ios build` 会依次构建 service 和 web 两个产物，
 也会被根目录的 `pnpm build` 构建。`ios/scripts/build.mjs` 不再自己 bundle JS；它负责编译 fixture、
 写出 app-data，并把 `dist/service` 和 `dist/web` 复制到
 `TinyKit/Sources/TinyKit/Resources/Runtime`；`ios/Generated` 只保留 app 数据。
@@ -118,8 +118,8 @@ service engine 只构建一次通用运行时；原生在求值前注入 `apps/<
 
 ```bash
 pnpm --filter @tiny-devkit/host-ios build          # service + web
-pnpm --filter @tiny-devkit/host-ios build:service  # -> hosts/ios/dist/service/service-engine.js
-pnpm --filter @tiny-devkit/host-ios build:web      # -> hosts/ios/dist/web/{render.html,assets}
+pnpm --filter @tiny-devkit/host-ios build:service  # -> host/dist/service/service-engine.js
+pnpm --filter @tiny-devkit/host-ios build:web      # -> host/dist/web/{render.html,assets}
 ```
 
 组装 iOS 产物：
@@ -261,7 +261,7 @@ pnpm ios:smoke:jsc    # 在 macOS jsc 里启动 demo 的真实 service engine + 
 1. 调 `pnpm --filter @tiny-devkit/host-ios build`（内部先 service 后 web）；
 2. 用 `compileMiniProgram` 编译 fixture 到 `ios/.build/<id>/compiled`；
 3. 写 `apps/<id>/app-data.json`（manifest、templates 源码、service 源码、全部 WXSS）；
-4. 复制 `hosts/ios/dist/web` 和 `hosts/ios/dist/service/service-engine.js` → TinyKit 的
+4. 复制 `host/dist/web` 和 `host/dist/service/service-engine.js` → TinyKit 的
    `Resources/Runtime`；
 5. 复制图片/字体资源，写 `meta.json` 和 `apps.json`。
 

@@ -1,5 +1,5 @@
 packages:
-  - 'hosts/*'
+  - 'host'
 linkWorkspacePackages: true
 preferWorkspacePackages: true
 verifyDepsBeforeRun: false
