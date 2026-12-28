@@ -40,6 +40,8 @@ pnpm --filter @tiny-devkit/host-ios build:web
 pnpm --filter @tiny-devkit/host-ios typecheck
 ```
 
-`ios/scripts/build.mjs` 会把 `dist/service` / `dist/web` 收集进 `ios/Generated/`，并编译
-`tests/apps` 与 `tests/e2e` 下全部 fixture（12 个）、写 `apps/<id>/app-data.json`；Canvas 2D 的 service 录制器在 `src/service/canvas.ts`，render 回放在 `src/web/canvas.ts`。原生工程在
-[`ios/`](../../ios)，完整说明见 [`ios/README.md`](../../ios/README.md)。
+`scripts/build.mjs` 会把 `host/dist/service` 与 `host/dist/web` 复制到
+`Sources/TinyKit/Resources/Runtime/`，并从 `TINY_TESTS_DIR`（`tiny-devkit/tiny-tests`）编译
+`apps/`、`e2e/` 与 `parity-demo/` fixture、写入 `Generated/apps/<id>/app-data.json`；Canvas 2D 的
+service 录制器在 `src/service/canvas.ts`，render 回放在 `src/web/canvas.ts`。原生 Swift Package
+与示例工程在仓库根目录 [`../`](../)，完整说明见 [`../README.md`](../README.md)。
