@@ -190,8 +190,9 @@ async function main() {
       throw new Error('custom tabBar page must not render the host tabBar')
     }
     if (
-      appId === 'mini'
-      && state?.path === 'pages/add-todo/add-todo'
+      appId === 'wechat-demo'
+      && state?.path
+      && !['page/component/index', 'page/API/index'].includes(state.path)
       && state?.tabBar !== 'none'
     ) {
       throw new Error('secondary page must not keep the host tabBar')

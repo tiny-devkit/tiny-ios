@@ -125,8 +125,8 @@ Sources/TinyKit/Resources/Runtime/
 Generated/
   apps/
     demo/app-data.json, meta.json, assets/
-    mini/...
-    todo/...
+    taro3-todo/...
+    wechat-demo/...
   apps.json
 ```
 
@@ -255,12 +255,12 @@ Launcher 持有一个最多 3 个 `TinyProgram` 的 LRU 池（含当前前台会
 
 已支持：
 
-- `tiny-tests` 下 `apps/`、`e2e/`（12 个 fixture）与 `parity-demo/` 的启动、首屏、页面导航、tab 切换、返回、原生导航栏/tabBar；
+- `tiny-tests` 下 `apps/`、`e2e/`（11 个 WebView fixture）与 `parity-demo/` 的启动、首屏、页面导航、tab 切换、返回、原生导航栏/tabBar；
 - 每页 native WKWebView 的隐藏/恢复、滚动容器、页面 WXSS 隔离；
 - Skyline 页面经 `native/skyline-ffi` + `renderers/skyline-flutter` 渲染；
 - `navigateTo` 的 native push 动画、返回的 pop 动画，以及左边缘右滑交互式返回；
 - 5 个路由 API、`RUNTIME_STATE` 投影、UserDefaults storage、系统信息和 SwiftUI 原生导航/tabBar；
-- **Canvas 2D**：legacy `createCanvasContext` 与 selector-query canvas node 都通过 service 侧录制、render `<canvas>` 回放；`measureText` 走 JSCore → CoreText 同步桥；mini ECharts 柱状图已跑通；
+- **Canvas 2D**：legacy `createCanvasContext` 与 selector-query canvas node 都通过 service 侧录制、render `<canvas>` 回放；`measureText` 走 JSCore → CoreText 同步桥；ECharts 柱状图已跑通；
 - 无 DOM 的 service 线程（`tiny` 仓库的 `pnpm check:runtime-purity` 持续守卫）；
 - WKWebView host event bridge：render 侧 `pageVisibility`、原生键盘高度 `keyboardheightchange` / `wx.onKeyboardHeightChange`，以及 input/textarea 的 active-page AutoFocus；
 - `input` / `textarea` 使用原生 `UITextField` / `UITextView` 持有 first responder，支持 `type`、`confirm-type`、`confirm-hold`、`type="idcard"` 自定义键盘、`show-confirm-bar`、`hold-keyboard` 与同类型输入代理复用。

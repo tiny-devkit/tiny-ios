@@ -20,8 +20,7 @@ const serviceDist = path.join(packageDist, 'service')
 
 const APP_LABELS = {
   demo: 'Tiny Demo',
-  mini: 'Mini Todo',
-  todo: 'Taro Todos',
+  'taro3-todo': 'Taro 3 Todos',
   'wechat-demo': 'WeChat Demo',
   echarts: 'ECharts Demo',
   vant: 'Vant Demo',
