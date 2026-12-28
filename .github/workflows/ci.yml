@@ -41,6 +41,21 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Install wasm-pack
+        env:
+          WASM_PACK_VERSION: v0.14.0
+        run: |
+          set -euo pipefail
+          archive="wasm-pack-${WASM_PACK_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          curl -sSfL "https://github.com/rustwasm/wasm-pack/releases/download/${WASM_PACK_VERSION}/${archive}" -o "/tmp/${archive}"
+          tar -xzf "/tmp/${archive}" -C /tmp
+          install -m 755 "/tmp/wasm-pack-${WASM_PACK_VERSION}-x86_64-unknown-linux-musl/wasm-pack" "$HOME/.cargo/bin/wasm-pack"
+      - name: Install wasm-bindgen
+        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
       - name: Configure meta-workspace
         run: |
           rm -f tiny/pnpm-workspace.yaml tiny/pnpm-lock.yaml
@@ -57,6 +72,7 @@ jobs:
           verifyDepsBeforeRun: false
           allowBuilds:
             esbuild: true
+            wasm-pack: true
           EOF
       - name: Install workspace
         run: pnpm install --no-frozen-lockfile
