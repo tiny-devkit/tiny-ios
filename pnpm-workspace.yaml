@@ -1,7 +1,0 @@
-packages:
-  - 'host'
-linkWorkspacePackages: true
-preferWorkspacePackages: true
-verifyDepsBeforeRun: false
-allowBuilds:
-  esbuild: true

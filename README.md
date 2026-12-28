@@ -1,6 +1,8 @@
 # Tiny iOS 宿主
 
 一个可运行的 iOS 小程序宿主：**SwiftUI 原生壳 + 一个 WKWebView 渲染层 + JavaScriptCore 逻辑层**。
+
+> **本地开发**：`@tiny-devkit/*` 核心包暂未发布公网 npm，请通过 [`tiny-devkit/workspace`](https://github.com/tiny-devkit/workspace)（`pnpm bootstrap`）以 meta-workspace 方式拉取并链接 `tiny`、`tiny-web`、`tiny-ios` 后再执行构建命令。
 可复用部分抽取为 `ios/TinyKit` Swift Package，`ios/TinyHost` 是消费它的示例 App。
 TinyKit 复用 `@tiny-devkit/runtime`、`@tiny-devkit/bridge`、`@tiny-devkit/host-web` 的 render entry；
 `@tiny-devkit/components-web` 只提供内置组件定义和样式，不复制小程序运行时语义。

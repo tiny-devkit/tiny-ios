@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TINY_CORE_REF: refactor/core-decoupling
+
+jobs:
+  build-host-js:
+    name: Build @tiny-devkit/host-ios bundles
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout tiny-ios
+        uses: actions/checkout@v4
+        with:
+          path: tiny-ios
+      - name: Checkout tiny
+        uses: actions/checkout@v4
+        with:
+          repository: tiny-devkit/tiny
+          ref: ${{ env.TINY_CORE_REF }}
+          path: tiny
+      - name: Checkout tiny-web
+        uses: actions/checkout@v4
+        with:
+          repository: tiny-devkit/tiny-web
+          path: tiny-web
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.30.1
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Configure meta-workspace
+        run: |
+          rm -f tiny/pnpm-workspace.yaml tiny/pnpm-lock.yaml
+          cat <<'EOF' > pnpm-workspace.yaml
+          packages:
+            - 'tiny/packages/*'
+            - 'tiny/components/*'
+            - 'tiny-web/host'
+            - 'tiny-ios/host'
+          linkWorkspacePackages: true
+          preferWorkspacePackages: true
+          verifyDepsBeforeRun: false
+          allowBuilds:
+            esbuild: true
+          EOF
+      - name: Install workspace
+        run: pnpm install --no-frozen-lockfile
+      - name: Build @tiny-devkit/host-ios
+        run: pnpm --filter @tiny-devkit/host-ios... build
+      - name: Typecheck @tiny-devkit/host-ios
+        run: pnpm --filter @tiny-devkit/host-ios typecheck
