@@ -28,6 +28,7 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
 
   private let service = ServiceEngine()
   private let smoke: Bool
+  private let traceOnLaunch: Bool
   private var core: HostCoreSession?
   private var networkMonitor: NWPathMonitor?
   private var toastView: UIView?
@@ -103,6 +104,7 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
     appRoot: URL,
     container: UIView,
     smoke: Bool = false,
+    traceOnLaunch: Bool = false,
     hostInfo: HostSystemInfo = .current(),
     viewportSize: CGSize = .zero
   ) {
@@ -111,6 +113,7 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
     self.appRoot = appRoot
     self.container = container
     self.smoke = smoke
+    self.traceOnLaunch = traceOnLaunch
     self.hostInfo = hostInfo
     self.viewportSize = viewportSize
     self.storagePrefix = "tiny.storage.\(app.id)."
@@ -189,6 +192,28 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
   }
 
   func start() throws {
+    let launchEpochUs = Date().timeIntervalSince1970 * 1_000_000
+    let t0 = CACurrentMediaTime()
+    func makeNativeSpan(
+      _ name: String,
+      cat: String,
+      start: CFTimeInterval,
+      end: CFTimeInterval,
+      args: [String: Any]? = nil
+    ) -> [String: Any] {
+      var span: [String: Any] = [
+        "name": name,
+        "cat": cat,
+        "ph": "X",
+        "tsUs": launchEpochUs + (start - t0) * 1_000_000,
+        "durUs": max(50.0, (end - start) * 1_000_000),
+        "lane": "host-core",
+      ]
+      if let args { span["args"] = args }
+      return span
+    }
+
+    let metaStart = CACurrentMediaTime()
     let metaFile = appRoot.appendingPathComponent("apps/\(app.id)/meta.json")
     let data = try Data(contentsOf: metaFile)
     let meta = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
@@ -203,6 +228,7 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
       "apps/\(app.id)/assets/templates.js"
     )
     renderTemplatesSource = try? String(contentsOf: templatesFile, encoding: .utf8)
+    let metaEnd = CACurrentMediaTime()
     if let renderTemplatesSource {
       HostDebug.log("native render templates loaded \(renderTemplatesSource.utf8.count) bytes")
     } else {
@@ -232,6 +258,7 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
       }
     }
 
+    let serviceBootStart = CACurrentMediaTime()
     try service.start(
       appId: app.id,
       runtimeRoot: runtimeRoot,
@@ -241,7 +268,9 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
         self?.handleSyncHostCall(method: method, payload: payload) ?? "null"
       }
     )
+    let serviceBootEnd = CACurrentMediaTime()
 
+    let coreCreateStart = CACurrentMediaTime()
     let config: [String: Any] = [
       "appId": app.id,
       "manifest": manifest,
@@ -250,6 +279,20 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
     ]
     let core = try HostCoreSession(config: config, sink: self)
     self.core = core
+    let coreCreateEnd = CACurrentMediaTime()
+
+    if traceOnLaunch {
+      SkylineEnginePool.shared.setTracingEnabled(true)
+      _ = try? core.startTrace(nowMs: UInt64(launchEpochUs / 1000))
+      let preBootSpans: [[String: Any]] = [
+        makeNativeSpan("host.containerLaunch", cat: "lifecycle", start: t0, end: coreCreateEnd, args: ["appId": app.id, "firstPage": app.firstPage]),
+        makeNativeSpan("host.loadMeta", cat: "lifecycle", start: metaStart, end: metaEnd, args: ["templatesBytes": renderTemplatesSource?.utf8.count ?? 0]),
+        makeNativeSpan("host.bootServiceEngine", cat: "lifecycle", start: serviceBootStart, end: serviceBootEnd),
+        makeNativeSpan("host.createCore", cat: "lifecycle", start: coreCreateStart, end: coreCreateEnd),
+      ]
+      _ = try? core.recordTraceSpans(lane: "host-core", spans: preBootSpans)
+    }
+
     try core.start()
     startNetworkMonitor()
   }
@@ -629,6 +672,54 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
     pendingTabTransition = true
     pendingBackTransition = false
     try? core.command(["type": "switchTab", "index": index])
+  }
+
+  func share(type: String = "appMessage", from: String = "menu") {
+    guard let core else { return }
+    try? core.command([
+      "type": "share",
+      "shareType": type,
+      "from": from,
+    ])
+  }
+
+  func reLaunchHome() {
+    guard let core else { return }
+    let home = app.firstPage.hasPrefix("/") ? app.firstPage : "/\(app.firstPage)"
+    try? core.command([
+      "type": "relaunch",
+      "url": home,
+    ])
+  }
+
+  func startTrace() {
+    guard let core else { return }
+    SkylineEnginePool.shared.setTracingEnabled(true)
+    _ = try? core.startTrace()
+  }
+
+  func stopTrace() {
+    guard let core else { return }
+    SkylineEnginePool.shared.setTracingEnabled(false)
+    let skylineSpans = SkylineEnginePool.shared.drainTraceSpans()
+    if !skylineSpans.isEmpty {
+      _ = try? core.recordTraceSpans(lane: "skyline-core", spans: skylineSpans)
+    }
+    _ = try? core.stopTrace()
+  }
+
+  func exportTraceObject() -> Any? {
+    core?.exportTraceObject()
+  }
+
+  /// Record teardown spans (`host.close` + `host.destroyPage`), stop tracing,
+  /// export the full lifecycle trace, and then tear down the runtime.
+  func closeAndExportTrace() -> Any? {
+    _ = try? core?.command(["type": "close"])
+    stopTrace()
+    let exported = exportTraceObject()
+    close()
+    return exported
   }
 
   func setVisible(_ visible: Bool) {

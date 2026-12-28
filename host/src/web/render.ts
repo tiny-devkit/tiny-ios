@@ -19,6 +19,32 @@ type NativeRenderWindow = Window & {
   }
 }
 
+function decodeNativeFrame(raw: string): TransportFrame {
+  const parsed = JSON.parse(raw) as TransportFrame
+  const attachments: Uint8Array[] = []
+  const messages = parsed.messages.map((message) => {
+    const payload = message.payload as Record<string, unknown> | undefined
+    const b64List = payload && typeof payload === 'object' && !Array.isArray(payload)
+      ? payload._tsnoB64
+      : undefined
+    if (!Array.isArray(b64List) || b64List.length === 0) return message
+    const baseIndex = attachments.length
+    for (const b64 of b64List) {
+      const bin = atob(String(b64))
+      const out = new Uint8Array(bin.length)
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
+      attachments.push(out)
+    }
+    const cleaned = { ...payload }
+    delete cleaned._tsnoB64
+    if (typeof cleaned.nodeOpsAttachment === 'number') {
+      cleaned.nodeOpsAttachment = baseIndex + cleaned.nodeOpsAttachment
+    }
+    return { ...message, payload: cleaned }
+  })
+  return attachments.length > 0 ? { ...parsed, messages, attachments } : parsed
+}
+
 function bootNativeRenderEntry(options: {
   pageId?: string
   renderer: TreeRenderer
@@ -44,7 +70,7 @@ function bootNativeRenderEntry(options: {
       return
     }
     try {
-      listener(JSON.parse(raw) as TransportFrame)
+      listener(decodeNativeFrame(raw))
     } catch (error) {
       console.error('[tiny native render] invalid frame', error)
     }
@@ -65,7 +91,7 @@ function bootNativeRenderEntry(options: {
       while (pending.length > 0) {
         const raw = pending.shift()!
         try {
-          next(JSON.parse(raw) as TransportFrame)
+          next(decodeNativeFrame(raw))
         } catch (error) {
           console.error('[tiny native render] invalid queued frame', error)
         }
@@ -90,6 +116,19 @@ function bootNativeRenderEntry(options: {
       connection,
       renderer: options.renderer,
       ...(options.pageId ? { initialPageId: options.pageId } : {}),
+      nowUs: () => {
+        if (
+          typeof performance !== 'undefined'
+          && typeof performance.timeOrigin === 'number'
+          && performance.timeOrigin > 1e12
+        ) {
+          const elapsed = performance.now()
+          if (elapsed >= 0 && elapsed < 1e11) {
+            return (performance.timeOrigin + elapsed) * 1000
+          }
+        }
+        return Date.now() * 1000
+      },
     })
     installPageLifecycleBridge(runtime.connection)
     handler.postMessage({ type: 'ready', pageId: options.pageId ?? null })

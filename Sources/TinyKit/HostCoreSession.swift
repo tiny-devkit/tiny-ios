@@ -116,6 +116,53 @@ final class HostCoreSession {
     ))
   }
 
+  /// Feed batched trace spans (e.g. drained from `tiny_skyline_trace_drain_json`) into HostCore.
+  func recordTraceSpans(
+    lane: String,
+    spans: [[String: Any]],
+    nowMs: UInt64 = hostCoreNowMs()
+  ) throws -> Int {
+    guard !spans.isEmpty else { return 0 }
+    return try dispatch(core.handleEvent(
+      eventJson: try eventJSON([
+        "type": "traceSpans",
+        "lane": lane,
+        "spans": spans,
+      ]),
+      nowMs: nowMs
+    ))
+  }
+
+  /// Start HostCore-anchored Perfetto tracing (ADR-0037 Phase 1).
+  func startTrace(
+    categories: [String]? = nil,
+    maxEvents: Int? = nil,
+    nowMs: UInt64 = hostCoreNowMs()
+  ) throws -> Int {
+    var cmd: [String: Any] = ["type": "startTrace"]
+    if let categories { cmd["categories"] = categories }
+    if let maxEvents { cmd["maxEvents"] = maxEvents }
+    return try command(cmd, nowMs: nowMs)
+  }
+
+  /// Stop Perfetto tracing and request connected threads to flush pending spans.
+  func stopTrace(nowMs: UInt64 = hostCoreNowMs()) throws -> Int {
+    try command(["type": "stopTrace"], nowMs: nowMs)
+  }
+
+  /// Export collected spans via HostCommand::ExportTrace (delivered to `sink.commandResult`).
+  func exportTrace(nowMs: UInt64 = hostCoreNowMs()) throws -> Int {
+    try command(["type": "exportTrace"], nowMs: nowMs)
+  }
+
+  /// Synchronously export collected spans as a Chrome Trace Event JSON object.
+  func exportTraceObject() -> Any? {
+    guard let json = try? core.exportTraceJson(),
+          let data = json.data(using: .utf8)
+    else { return nil }
+    return try? JSONSerialization.jsonObject(with: data)
+  }
+
   func setAppVisible(_ visible: Bool) throws -> Int {
     try dispatch(core.setAppVisible(visible: visible))
   }

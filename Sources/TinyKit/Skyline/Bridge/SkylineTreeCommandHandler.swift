@@ -139,12 +139,6 @@ final class SkylineTreeCommandHandler {
       }
     }
 
-    var ops = SkylineBridgeCodec.filterSkylineOps(payload["nodeOps"] as? [[String: Any]] ?? [])
-    if let pageFrame = payload["pageFrame"] as? [String: Any],
-       let rootViewId = pageFrame["rootViewId"] as? String,
-       !rootViewId.isEmpty {
-      ops.append(["op": "setRoot", "id": rootViewId])
-    }
     let effectiveBounds = hostBoundsProvider()
     if effectiveBounds.width > 0 && effectiveBounds.height > 0 {
       gateway.setViewport(
@@ -153,8 +147,11 @@ final class SkylineTreeCommandHandler {
         scale: Float(UIScreen.main.scale)
       )
     }
-    if let opsJson = skylineEncodeJSON(ops) {
-      gateway.applyOps(json: opsJson)
+    if let b64List = payload["_tsnoB64"] as? [String],
+       let idx = payload["nodeOpsAttachment"] as? Int,
+       idx >= 0, idx < b64List.count,
+       let tsnoData = Data(base64Encoded: b64List[idx]), !tsnoData.isEmpty {
+      gateway.applyOpsBinary(data: tsnoData)
     }
 
     codec.sendMessage(
@@ -167,9 +164,11 @@ final class SkylineTreeCommandHandler {
   }
 
   private func handleTreePatch(_ payload: [String: Any]) {
-    let ops = SkylineBridgeCodec.filterSkylineOps(payload["nodeOps"] as? [[String: Any]] ?? [])
-    if !ops.isEmpty, let opsJson = skylineEncodeJSON(ops) {
-      gateway.applyOps(json: opsJson)
+    if let b64List = payload["_tsnoB64"] as? [String],
+       let idx = payload["nodeOpsAttachment"] as? Int,
+       idx >= 0, idx < b64List.count,
+       let tsnoData = Data(base64Encoded: b64List[idx]), !tsnoData.isEmpty {
+      gateway.applyOpsBinary(data: tsnoData)
     }
     codec.acknowledgeTokens(payload["ack"] as? [String])
   }

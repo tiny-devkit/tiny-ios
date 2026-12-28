@@ -67,7 +67,7 @@ export function createIosNativeWorkletHost(host: HostGlobal): NativeWorkletHost 
 }
 
 export function createIosSkylineNativeBackend(host: HostGlobal): SkylineNativeBackend | undefined {
-  if (typeof host.__tinySkylineApplyOps !== 'function') return undefined
+  if (typeof host.__tinySkylineApplyOpsBinary !== 'function') return undefined
   return {
     ensurePage() {},
     destroyPage() {},
@@ -77,8 +77,8 @@ export function createIosSkylineNativeBackend(host: HostGlobal): SkylineNativeBa
     appendSourceStylesheet(pageId, stylePath, content, scopeId = 0) {
       host.__tinySkylineAppendStyle?.(pageId, stylePath, content, scopeId)
     },
-    applyOperations(pageId, ops) {
-      host.__tinySkylineApplyOps?.(pageId, JSON.stringify(ops))
+    applyOperationsBinary(pageId, tsnoBytes) {
+      host.__tinySkylineApplyOpsBinary?.(pageId, tsnoBytes)
     },
     flush(pageId) {
       host.__tinySkylineFlush?.(pageId)
