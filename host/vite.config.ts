@@ -8,7 +8,7 @@ export default defineConfig(({ mode }) => {
   if (mode === 'service') {
     return {
       publicDir: false,
-      resolve: { dedupe: ['glass-easel'] },
+      resolve: { dedupe: ['@tiny-devkit/runtime'] },
       build: {
         lib: {
           entry: path.join(packageRoot, 'src/service/entry.ts'),
@@ -37,7 +37,7 @@ export default defineConfig(({ mode }) => {
     root: path.join(packageRoot, 'src/web'),
     base: './',
     publicDir: false,
-    resolve: { dedupe: ['glass-easel'] },
+    resolve: { dedupe: ['@tiny-devkit/runtime'] },
     build: {
       outDir: path.join(packageRoot, 'dist/web'),
       emptyOutDir: true,

@@ -13,11 +13,11 @@
   },
   "dependencies": {
     "@tiny-devkit/bridge": "^1.0.0",
+    "@tiny-devkit/manifest": "^0.1.0",
     "@tiny-devkit/runtime": "^1.0.0",
     "@tiny-devkit/api": "^1.0.0",
     "@tiny-devkit/host-web": "^1.0.0",
-    "@tiny-devkit/components-skyline": "^0.1.0",
-    "glass-easel": "1.1.0"
+    "@tiny-devkit/components-skyline": "^0.1.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
