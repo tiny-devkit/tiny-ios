@@ -33,7 +33,31 @@ private func skylineSessionHostEventTrampoline(
 
 private final class SkylineSessionHostView: UIView {
   var onBoundsChanged: ((CGSize) -> Void)?
+  var onWindowAttached: ((UIViewController?) -> Void)?
   private var lastSize: CGSize = .zero
+  private var didNotifyAppear = false
+
+  private func nearestViewController() -> UIViewController? {
+    var responder: UIResponder? = next
+    while let r = responder {
+      if let vc = r as? UIViewController {
+        return vc
+      }
+      responder = r.next
+    }
+    return window?.rootViewController
+  }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window != nil && !didNotifyAppear {
+      didNotifyAppear = true
+      onWindowAttached?(nearestViewController())
+    }
+    if window != nil {
+      setNeedsLayout()
+    }
+  }
 
   override func layoutSubviews() {
     super.layoutSubviews()
@@ -92,8 +116,24 @@ final class SkylineWindowSession {
     }
     self.hostView = container
     self.textureHost = SkylineTextureHost(registry: engine.textureRegistry)
+    container.onWindowAttached = { [weak self] parentVC in
+      guard let self, !self.disposed, let vc = self.viewController else { return }
+      if let parentVC, vc.parent == nil {
+        parentVC.addChild(vc)
+        vc.didMove(toParent: parentVC)
+      } else {
+        vc.viewWillAppear(false)
+        vc.viewDidAppear(false)
+      }
+      vc.view?.frame = self.hostView.bounds
+      vc.viewDidLayoutSubviews()
+    }
     container.onBoundsChanged = { [weak self] size in
       guard let self, !self.disposed else { return }
+      if let vc = self.viewController {
+        vc.view?.frame = CGRect(origin: .zero, size: size)
+        vc.viewDidLayoutSubviews()
+      }
       let dpr = Float(UIScreen.main.scale)
       for pid in self.pageStackOrder {
         _ = tiny_skyline_page_set_viewport(self.windowId, pid, Float(size.width), Float(size.height), dpr)
@@ -216,7 +256,9 @@ final class SkylineWindowSession {
     workletEngine.dispose()
     textureHost.dispose()
     _ = tiny_skyline_window_destroy(windowId)
+    viewController?.willMove(toParent: nil)
     viewController?.viewIfLoaded?.removeFromSuperview()
+    viewController?.removeFromParent()
     if let eng = engine {
       eng.viewController = nil
       eng.destroyContext()
