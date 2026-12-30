@@ -1,6 +1,6 @@
 {
   "name": "@tiny-devkit/host-ios",
-  "version": "0.1.0",
+  "version": "0.0.1",
   "private": true,
   "type": "module",
   "description": "iOS host frontend package: JavaScriptCore service engine and WKWebView host/render bundles",
@@ -12,12 +12,12 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@tiny-devkit/bridge": "^1.0.0",
-    "@tiny-devkit/manifest": "^0.1.0",
-    "@tiny-devkit/runtime": "^1.0.0",
-    "@tiny-devkit/api": "^1.0.0",
-    "@tiny-devkit/host-web": "^1.0.0",
-    "@tiny-devkit/components-skyline": "^0.1.0"
+    "@tiny-devkit/bridge": "^0.0.1",
+    "@tiny-devkit/manifest": "^0.0.1",
+    "@tiny-devkit/runtime": "^0.0.1",
+    "@tiny-devkit/api": "^0.0.1",
+    "@tiny-devkit/host-web": "^0.0.1",
+    "@tiny-devkit/components-skyline": "^0.0.1"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
