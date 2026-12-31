@@ -2,11 +2,10 @@
 
 一个可运行的 iOS 小程序宿主：**SwiftUI 原生壳 + WKWebView / Flutter Skyline 渲染层 + JavaScriptCore 逻辑层 + Rust HostCore (UniFFI)**。
 
-> **本地开发**：`@tiny-devkit/*` 核心包暂未发布公网 npm，请通过 [`tiny-devkit/workspace`](https://github.com/tiny-devkit/workspace)（`pnpm bootstrap`）以 meta-workspace 方式拉取并链接 `tiny`、`tiny-web`、`tiny-ios`、`tiny-tests` 后再执行构建命令。
+> **本地开发**：`@tiny-devkit/*` 核心包暂未发布公网 npm，请通过 [`tiny-devkit/workspace`](https://github.com/tiny-devkit/workspace)（`pnpm bootstrap`）以 meta-workspace 方式拉取并链接 `tiny`、`tiny-host`、`tiny-ios`、`tiny-tests` 后再执行构建命令。
 
-仓库根目录本身即为可复用的 `TinyKit` Swift Package（`Package.swift`），`TinyHost/` 与 `TinyHost.xcodeproj/` 是消费它的示例 App，`host/` 为 `@tiny-devkit/host-ios` 前端运行时包。
-TinyKit 复用 `@tiny-devkit/runtime`、`@tiny-devkit/bridge`、`@tiny-devkit/host-web` 的 render entry；
-`@tiny-devkit/components-web` 只提供内置组件定义和样式，不复制小程序运行时语义。
+仓库根目录本身即为可复用的 `TinyKit` Swift Package（`Package.swift`），`TinyHost/` 与 `TinyHost.xcodeproj/` 是消费它的示例 App，`host/` 为极薄的 `@tiny-devkit/host-ios` 前端运行时包。
+`@tiny-devkit/host-ios` 仅依赖 [`@tiny-devkit/host-native`](https://github.com/tiny-devkit/tiny-host)（由 `tiny-host` 统一组合 `@tiny-devkit/host-kit`、`@tiny-devkit/renderer-webview`、`@tiny-devkit/components-web` 与 `@tiny-devkit/components-skyline`），不再依赖 `@tiny-devkit/host-web`。
 
 当前验证环境：Xcode 27 / iOS 27 Simulator（iPhone 18 Pro）。最低部署版本 iOS 16。
 
@@ -202,14 +201,14 @@ pnpm ios:smoke:jsc    # 在 macOS jsc 里启动 demo 的真实 service engine + 
 
 ### `host/src/service`（`--mode service`）
 
-- Vite lib 模式，单个 IIFE 入口 `host/src/service/entry.ts`，输出 `host/dist/service/service-engine.js`。
-- 依赖 `@tiny-devkit/runtime`、`@tiny-devkit/bridge`；提供 JSCore 缺失的 shims：原生定时器、`console`、`queueMicrotask`、`URLSearchParams`、`TextEncoder` / `TextDecoder`、`atob` / `btoa`、`structuredClone`、`performance.now`。
+- Vite lib 模式（配置由 `@tiny-devkit/host-native/vite` 的 `createNativeHostViteConfig` 提供），单个 IIFE 入口 `host/src/service/entry.ts`，输出 `host/dist/service/service-engine.js`。
+- 通过 `startNativeService`（`@tiny-devkit/host-native/service`）提供 JSCore 缺失的 shims、Bridge transport、Remote Canvas 2D / WebGL 1.0 录制器与 Skyline 桥接；`host/src/service/capabilities.ts` 声明 iOS 宿主 API 能力集。
 - 不提供 `document` / `window` / `fetch`；网络和文件走 `wx.*` 宿主 API。
 
 ### `host/src/web`（`--mode web`）
 
 - Vite MPA，唯一 HTML entry：`render.html`，输出 `host/dist/web/`。
-- `render.ts` 内联 native Bridge，配合 `createGlassRenderEntry`，每页一个独立 WKWebView。
+- `render.ts` 调用 `mountNativeWebViewPage`（`@tiny-devkit/host-native/webview`），封装 native Bridge、WebView 渲染树、Remote Canvas 2D / WebGL 1.0 回放与预热池，每页一个独立 WKWebView。
 - 通过 `window.webkit.messageHandlers.tinyRender` 发送 Bridge frames，通过 `window.__tinyRenderReceive` 接收 HostCore frames。
 - render page 不依赖 iframe、MessagePort 或 `host.html`。
 
@@ -260,14 +259,13 @@ Launcher 持有一个最多 3 个 `TinyProgram` 的 LRU 池（含当前前台会
 - Skyline 页面经 `native/skyline-ffi` + `renderers/skyline-flutter` 渲染；
 - `navigateTo` 的 native push 动画、返回的 pop 动画，以及左边缘右滑交互式返回；
 - 5 个路由 API、`RUNTIME_STATE` 投影、UserDefaults storage、系统信息和 SwiftUI 原生导航/tabBar；
-- **Canvas 2D**：legacy `createCanvasContext` 与 selector-query canvas node 都通过 service 侧录制、render `<canvas>` 回放；`measureText` 走 JSCore → CoreText 同步桥；ECharts 柱状图已跑通；
+- **Canvas 2D & WebGL 1.0**：legacy `createCanvasContext` 与 selector-query `canvas` 2D / WebGL 1.0 均通过 `@tiny-devkit/host-native` 的 service 命令录制 + WKWebView/Skyline 原生回放实现（Skyline WebGL 走 Accelerate vImage 零拷贝帧提交，Canvas 2D `measureText` 走 JSCore → CoreText 同步桥）；ECharts 与双渲染器 WebGL 1.0 用例均已跑通；
 - 无 DOM 的 service 线程（`tiny` 仓库的 `pnpm check:runtime-purity` 持续守卫）；
 - WKWebView host event bridge：render 侧 `pageVisibility`、原生键盘高度 `keyboardheightchange` / `wx.onKeyboardHeightChange`，以及 input/textarea 的 active-page AutoFocus；
 - `input` / `textarea` 使用原生 `UITextField` / `UITextView` 持有 first responder，支持 `type`、`confirm-type`、`confirm-hold`、`type="idcard"` 自定义键盘、`show-confirm-bar`、`hold-keyboard` 与同类型输入代理复用。
 
 明确不支持（第一版）：
 
-- **Canvas WebGL**：不做远程 WebGL 代理；WebGL 小程序仍会得到空 context。
 - **Canvas 同步读回**：`getImageData` / `isPointInPath` / `toDataURL` / `canvasToTempFilePath` 暂不支持。
 - **vConsole / 调试面板**：不做内置调试面板；需要时可在 native render surface 自行注入 vConsole。
 - **子包按需加载 / 热更新 / 远程下载**：当前全部产物构建时打进 app bundle。

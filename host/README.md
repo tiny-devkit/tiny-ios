@@ -1,37 +1,26 @@
 # @tiny-devkit/host-ios
 
-iOS 宿主的 native adapter。Web render tree 和 render entry 复用
-`@tiny-devkit/host-web`；本包只保留 iOS 特有的部分：
+iOS 宿主的极薄前端运行时入口，**唯一运行时依赖为 [`@tiny-devkit/host-native`](https://github.com/tiny-devkit/tiny-host)**（ADR-0038）。
 
-- JSCore service engine（`src/service`：shims、native transport、Canvas display-list 录制，
-  以及读取实时宿主事实的 `getSystemInfoSync` / `getWindowInfo` / `getDeviceInfo` /
-  `getAppBaseInfo` / `getMenuButtonBoundingClientRect` 扩展）
-- 每页 WKWebView 的 native transport 与 Canvas 回放（`src/web`）
-- WKWebView render host events：页面可见性与原生键盘高度转发；
-  `NativeRenderSurface` 会在 WebView ready 前缓存事件，ready 后按顺序投递
-- 页面级 `NativeSameLayerHost`：render 通过 `nativeView.attach/update/detach` 上报原生视图的
-  content frame、marker 和样式；iOS 宿主找到 WebKit 为 `overflow: scroll` 占位层生成的
-  `WKChildScrollView`，把原生输入控件挂进该滚动子树。没有页面级 overlay 回退
-- WKWebView render 入口会在树挂载前声明 `keyboardMode: native`，内置 input/textarea
-  据此进入原生输入模式；原生 first responder、键盘配置与输入 accessory 由 iOS 宿主实现，
-  同类型输入框切换时复用同一 native first responder，不销毁重建键盘
-- input/textarea 的模板和逻辑按宿主拆分：Web/devtool 走 `template.wxml` + `dom-host.ts`，
-  iOS 走 `template.native.wxml` + `native-host.ts`；native 模板按微信同层结构保留
-  `container/inner/placeholder`，textarea 的 `native-textarea` 只作为自动高度测量和
-  原生控件接管前的透明内容层
-- input/textarea 还提供 WebKit child-scroll-view 同层路径：native 占位层设置
-  `overflow: scroll`，`NativeSameLayerHost` 按 content frame 查找
-  `WKCompositingView/WKChildScrollView` 并把原生控件挂入；找不到内部视图时重试若干帧，
-  仍失败则让 `showKeyboard` 明确失败。该路径依赖 WebKit 内部类，需按 iOS 版本回归
-- 原生注入编译后的 render templates，并在 renderer/WXS 初始化后求值，避免
-  `tinyapp://` 自定义 scheme 的 `fetch()` 在真机上不可用
+所有跨端共享的原生服务层 shims、bridge transport、Remote Canvas 2D / WebGL 1.0 录制与回放、Skyline 桥接、`mountNativeWebViewPage` 挂载逻辑以及双模式 Vite preset 均已收口至 `tiny-devkit/tiny-host`。本包仅保留 iOS 平台特有配置：
 
-一个 Vite 配置通过两种 mode 输出两份产物：
+- `src/service/entry.ts`：调用 `startNativeService(...)`（配置 `platform: 'iOS'`、`hostGlobalKey: '__TINY_IOS__'`、iOS `IOS_HOST_API_KEYS` 与默认胶囊几何）
+- `src/service/capabilities.ts`：声明 iOS 宿主已实现的 `IOS_HOST_API_KEYS`
+- `src/web/render.ts`：调用 `mountNativeWebViewPage(...)`（配置 `textInputHost: 'native'`、`initialHostEvents: { keyboardMode: { native: true } }`、`supportPrewarm: true` 与 `window.webkit.messageHandlers.tiny.postMessage`）
+- `vite.config.ts`：调用 `createNativeHostViteConfig(...)`（`serviceLibName: 'TinyIOSService'`、`webTarget: 'safari16'`）
+
+## 原生同层输入与 WebView 宿主事件
+
+- WKWebView render 入口在挂载前通过 `initialHostEvents` 声明 `keyboardMode: { native: true }`，内置 `input`/`textarea` 据此进入原生同层输入模式；`NativeSameLayerHost` 通过 `WKChildScrollView` 挂载原生输入控件。
+- `NativeRenderSurface` 在 WebView ready 前缓存 `window.__tinyRenderHostEvent` 事件，ready 后按顺序投递。
+- 支持空白 WebView 预热池（`?prewarm=1` + `window.__tinyRenderBindPage(appId, pageId)`）。
+
+## 构建产物
 
 | 命令 | 入口 | 产物 |
 | --- | --- | --- |
 | `vite build --mode service` | `src/service/entry.ts` | `dist/service/service-engine.js`：通用 JavaScriptCore service engine |
-| `vite build --mode web` | `src/web/render.html` | `dist/web/render.html`、`dist/web/assets/*`：native HostCore 的每页 WKWebView render entry |
+| `vite build --mode web` | `src/web/render.html` | `dist/web/render.html`、`dist/web/assets/*`：每页 WKWebView render entry |
 
 ```bash
 pnpm --filter @tiny-devkit/host-ios build          # 两份都构建
@@ -42,6 +31,4 @@ pnpm --filter @tiny-devkit/host-ios typecheck
 
 `scripts/build.mjs` 会把 `host/dist/service` 与 `host/dist/web` 复制到
 `Sources/TinyKit/Resources/Runtime/`，并从 `TINY_TESTS_DIR`（`tiny-devkit/tiny-tests`）编译
-`apps/`、`e2e/` 与 `parity-demo/` fixture、写入 `Generated/apps/<id>/app-data.json`；Canvas 2D 的
-service 录制器在 `src/service/canvas.ts`，render 回放在 `src/web/canvas.ts`。原生 Swift Package
-与示例工程在仓库根目录 [`../`](../)，完整说明见 [`../README.md`](../README.md)。
+fixture 写入 `Generated/apps/<id>/app-data.json`。原生 Swift Package 与示例工程见 [`../README.md`](../README.md)。
