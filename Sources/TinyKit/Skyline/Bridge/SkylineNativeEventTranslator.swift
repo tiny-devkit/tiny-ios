@@ -124,12 +124,12 @@ final class SkylineNativeEventTranslator {
 
     case TINY_SKYLINE_EVT_INPUT_FOCUS:
       if let nodeStr = gateway.nodeStringId(for: numericNodeId) {
-        codec.emitTreeEvent(name: "focus", nodeId: nodeStr, detail: ["value": ""])
+        codec.emitTreeEvent(name: "focus", nodeId: nodeStr, detail: ["value": jsonObj["value"] as? String ?? ""])
       }
 
     case TINY_SKYLINE_EVT_INPUT_BLUR:
       if let nodeStr = gateway.nodeStringId(for: numericNodeId) {
-        codec.emitTreeEvent(name: "blur", nodeId: nodeStr, detail: ["value": ""])
+        codec.emitTreeEvent(name: "blur", nodeId: nodeStr, detail: ["value": jsonObj["value"] as? String ?? ""])
       }
 
     case TINY_SKYLINE_EVT_IMAGE_LOAD:

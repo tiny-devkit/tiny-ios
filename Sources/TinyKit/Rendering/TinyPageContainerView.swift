@@ -18,6 +18,7 @@ final class TinyPageContainerView: UIView {
   private let navBarView = UIView()
   private let hairlineView = UIView()
   private let titleLabel = UILabel()
+  private let loadingSpinner = UIActivityIndicatorView(style: .medium)
   private let backButton = UIButton(type: .system)
 
   init(
@@ -52,6 +53,10 @@ final class TinyPageContainerView: UIView {
     titleLabel.textAlignment = .center
     titleLabel.lineBreakMode = .byTruncatingTail
     navBarView.addSubview(titleLabel)
+
+    loadingSpinner.hidesWhenStopped = true
+    loadingSpinner.transform = CGAffineTransform(scaleX: 0.78, y: 0.78)
+    navBarView.addSubview(loadingSpinner)
 
     let symbolConfig = UIImage.SymbolConfiguration(pointSize: 21, weight: .semibold)
     backButton.setImage(UIImage(systemName: "chevron.left", withConfiguration: symbolConfig), for: .normal)
@@ -106,8 +111,16 @@ final class TinyPageContainerView: UIView {
     hairlineView.frame = CGRect(x: 0, y: navTotalHeight - 0.5, width: width, height: 0.5)
 
     backButton.frame = CGRect(x: 8, y: topInset + (barHeight - 34) * 0.5, width: 34, height: 34)
-    let titleWidth = max(0, width - 216)
-    titleLabel.frame = CGRect(x: 108, y: topInset, width: titleWidth, height: barHeight)
+    let maxTitleWidth = max(0, width - 216)
+    if nav.loading {
+      let textW = min(maxTitleWidth - 22, ceil(titleLabel.intrinsicContentSize.width))
+      let totalW = textW + 22
+      let startX = (width - totalW) * 0.5
+      loadingSpinner.frame = CGRect(x: startX, y: topInset + (barHeight - 16) * 0.5, width: 16, height: 16)
+      titleLabel.frame = CGRect(x: startX + 22, y: topInset, width: max(0, textW), height: barHeight)
+    } else {
+      titleLabel.frame = CGRect(x: 108, y: topInset, width: maxTitleWidth, height: barHeight)
+    }
 
     contentView.frame = CGRect(
       x: 0,
@@ -123,9 +136,16 @@ final class TinyPageContainerView: UIView {
     navBarView.backgroundColor = Self.color(fromHex: nav.backgroundColor)
     titleLabel.text = title
     titleLabel.textColor = foreground
+    loadingSpinner.color = foreground
+    if nav.loading {
+      loadingSpinner.startAnimating()
+    } else {
+      loadingSpinner.stopAnimating()
+    }
     backButton.tintColor = foreground
     backButton.isHidden = !canBack
     navBarView.isHidden = nav.custom
+    setNeedsLayout()
   }
 
   @objc private func handleBackTap() {
