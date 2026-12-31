@@ -42,6 +42,7 @@ enum SkylineWorkletGateway {
   }
 
   static func registerMapper(
+    windowId: UInt32 = tiny_skyline_latest_window_id(),
     numericPageId: UInt32,
     nodeStrId: String,
     deps: [UInt32],
@@ -49,14 +50,13 @@ enum SkylineWorkletGateway {
     asString: String,
     closureJson: String
   ) -> UInt32 {
-    let winId = tiny_skyline_latest_window_id()
-    guard winId != 0 else { return 0 }
+    guard windowId != 0 else { return 0 }
     return skylineWithUtf8Bytes(nodeStrId) { nPtr, nLen in
       deps.withUnsafeBufferPointer { dBuf in
         skylineWithUtf8Bytes(asString) { cPtr, cLen in
           skylineWithUtf8Bytes(closureJson) { clPtr, clLen in
             tiny_skyline_worklet_register_mapper(
-              winId,
+              windowId,
               max(1, numericPageId),
               nPtr, nLen,
               dBuf.baseAddress, dBuf.count,
@@ -77,6 +77,7 @@ enum SkylineWorkletGateway {
   }
 
   static func registerEventBinding(
+    windowId: UInt32 = tiny_skyline_latest_window_id(),
     numericPageId: UInt32,
     nodeStrId: String,
     eventName: String,
@@ -84,14 +85,13 @@ enum SkylineWorkletGateway {
     asString: String,
     closureJson: String
   ) {
-    let winId = tiny_skyline_latest_window_id()
-    guard winId != 0 else { return }
+    guard windowId != 0 else { return }
     skylineWithUtf8Bytes(nodeStrId) { nPtr, nLen in
       skylineWithUtf8Bytes(eventName) { ePtr, eLen in
         skylineWithUtf8Bytes(asString) { cPtr, cLen in
           skylineWithUtf8Bytes(closureJson) { clPtr, clLen in
             _ = tiny_skyline_worklet_register_event_binding(
-              winId,
+              windowId,
               max(1, numericPageId),
               nPtr, nLen,
               ePtr, eLen,
@@ -106,16 +106,16 @@ enum SkylineWorkletGateway {
   }
 
   static func unregisterEventBinding(
+    windowId: UInt32 = tiny_skyline_latest_window_id(),
     numericPageId: UInt32,
     nodeStrId: String,
     eventName: String
   ) {
-    let winId = tiny_skyline_latest_window_id()
-    guard winId != 0 else { return }
+    guard windowId != 0 else { return }
     skylineWithUtf8Bytes(nodeStrId) { nPtr, nLen in
       skylineWithUtf8Bytes(eventName) { ePtr, eLen in
         _ = tiny_skyline_worklet_unregister_event_binding(
-          winId,
+          windowId,
           max(1, numericPageId),
           nPtr, nLen,
           ePtr, eLen
