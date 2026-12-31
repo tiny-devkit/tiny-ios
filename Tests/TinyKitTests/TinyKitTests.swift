@@ -1020,21 +1020,37 @@ final class TinyKitTests: XCTestCase {
       }
       try await Task.sleep(nanoseconds: 200_000_000)
 
-      // 15. rich-text: initial HTML & nodes + dynamic toggle HTML B & Nodes B
+      // 15. rich-text: initial HTML & nodes + repeated dynamic toggles A -> B -> A -> B
       do {
         let (prog, wid, pid) = try await bootCase("pages/skyline/rich-text/index")
         defer { prog.close() }
         let t1 = try XCTUnwrap(inspectTree(wid, pid))
         let txt1 = collectAllText(t1)
         XCTAssertTrue(txt1.contains("RichText 标题") && txt1.contains("Hello World!"), "rich-text initial render failed: \(txt1)")
-        sendTap(wid, pid, try XCTUnwrap(findTextCenter(t1, "切换 HTML 片段", true)), 2041)
-        try await Task.sleep(nanoseconds: 300_000_000)
+        let htmlBtn1 = try XCTUnwrap(findTextCenter(t1, "切换 HTML 片段", true))
+        sendTap(wid, pid, htmlBtn1, 2041)
+        try await Task.sleep(nanoseconds: 350_000_000)
         let t2 = try XCTUnwrap(inspectTree(wid, pid))
-        XCTAssertTrue(collectAllText(t2).contains("动态更新成功"), "rich-text HTML toggle failed: \(collectAllText(t2))")
-        sendTap(wid, pid, try XCTUnwrap(findTextCenter(t2, "切换 Node 数组", true)), 2042)
-        try await Task.sleep(nanoseconds: 300_000_000)
-        let txt3 = collectAllText(try XCTUnwrap(inspectTree(wid, pid)))
-        XCTAssertTrue(txt3.contains("Tiny RichText Updated"), "rich-text nodes toggle failed: \(txt3)")
+        let txt2 = collectAllText(t2)
+        XCTAssertTrue(txt2.contains("动态更新成功") && txt2.contains("html=B"), "rich-text HTML toggle #1 failed: \(txt2)")
+        let htmlBtn2 = try XCTUnwrap(findTextCenter(t2, "切换 HTML 片段", true))
+        sendTap(wid, pid, htmlBtn2, 2042)
+        try await Task.sleep(nanoseconds: 350_000_000)
+        let t3 = try XCTUnwrap(inspectTree(wid, pid))
+        let txt3 = collectAllText(t3)
+        XCTAssertTrue(txt3.contains("RichText 标题") && txt3.contains("html=A"), "rich-text HTML toggle #2 failed: \(txt3)")
+        let nodesBtn1 = try XCTUnwrap(findTextCenter(t3, "切换 Node 数组", true))
+        sendTap(wid, pid, nodesBtn1, 2043)
+        try await Task.sleep(nanoseconds: 350_000_000)
+        let t4 = try XCTUnwrap(inspectTree(wid, pid))
+        let txt4 = collectAllText(t4)
+        XCTAssertTrue(txt4.contains("Tiny RichText Updated") && txt4.contains("nodes=B"), "rich-text nodes toggle #1 failed: \(txt4)")
+        let nodesBtn2 = try XCTUnwrap(findTextCenter(t4, "切换 Node 数组", true))
+        sendTap(wid, pid, nodesBtn2, 2044)
+        try await Task.sleep(nanoseconds: 350_000_000)
+        let t5 = try XCTUnwrap(inspectTree(wid, pid))
+        let txt5 = collectAllText(t5)
+        XCTAssertTrue(txt5.contains("Hello World!") && txt5.contains("nodes=A"), "rich-text nodes toggle #2 failed: \(txt5)")
       }
       try await Task.sleep(nanoseconds: 200_000_000)
 

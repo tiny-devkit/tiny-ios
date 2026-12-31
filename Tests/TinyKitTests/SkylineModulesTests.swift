@@ -14,7 +14,7 @@ private final class MockSkylinePageGateway: SkylinePageCommandGateway {
   var hoverTransitions: [(nodeId: String, active: Bool)] = []
   var hitTestResult: [String: Any]?
   var stringIds: [UInt32: String] = [:]
-  var appliedOpsJson: [String] = []
+  var appliedOpsBinary: [Data] = []
   var lastViewport: (Float, Float, Float)?
 
   func setFeatureFlags(json: String) {}
@@ -24,7 +24,7 @@ private final class MockSkylinePageGateway: SkylinePageCommandGateway {
   func setViewport(width: Float, height: Float, scale: Float) {
     lastViewport = (width, height, scale)
   }
-  func applyOps(json: String) { appliedOpsJson.append(json) }
+  func applyOpsBinary(data: Data) { appliedOpsBinary.append(data) }
   func playAnimation(json: String) {}
   func clearAnimation(json: String) {}
   func setTextureId(nodeId: String, textureId: Int64) {}
