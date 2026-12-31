@@ -1,8 +1,8 @@
 import type {
-  CanvasNodeHandle,
   CanvasNodeRequest,
   ServiceCanvasAdapter,
 } from '@tiny-devkit/api'
+import { RemoteWebGLRenderingContext } from './webgl'
 
 /**
  * iOS Canvas 2D adapter.
@@ -19,6 +19,7 @@ import type {
 type HostGlobal = Record<string, any>
 type CanvasOp = unknown[]
 type CanvasState = Record<string, unknown>
+type ImageResult = { imageId: string; loaded: boolean; width: number; height: number }
 type CanvasSend = (payload: Record<string, unknown>) => void
 
 type GradientDescriptor = {
@@ -35,7 +36,7 @@ type PatternDescriptor = {
   repetition: string
 }
 
-type CanvasStyle = string | GradientDescriptor | PatternDescriptor
+type CanvasStyle = string | number | boolean | GradientDescriptor | PatternDescriptor
 
 const host = globalThis as unknown as HostGlobal
 const STYLE_PROPERTIES = [
@@ -136,6 +137,7 @@ function serializeStyle(value: unknown): CanvasStyle {
     return value.toDescriptor()
   }
   if (value instanceof RemotePattern) return value.toDescriptor()
+  if (typeof value === 'number' || typeof value === 'boolean') return value
   return String(value ?? '')
 }
 
@@ -189,7 +191,7 @@ class RemotePattern {
 }
 
 class RemoteImage {
-  readonly id = nextId('image')
+  id = ''
   onload: ((event?: unknown) => void) | null = null
   onerror: ((event?: unknown) => void) | null = null
   width = 0
@@ -205,7 +207,11 @@ class RemoteImage {
 
   set src(value: string) {
     this.currentSource = String(value ?? '')
-    this.recorder.emitImage(this.id, this.currentSource)
+    this.recorder.pendingImages.delete(this.id)
+    this.id = nextId('image')
+    this.complete = false
+    this.width = this.height = 0
+    this.recorder.emitImage(this, this.currentSource)
   }
 
   markLoaded(width: number, height: number): void {
@@ -239,6 +245,8 @@ class RemoteCanvas2D {
   lineDashOffset: unknown
   imageSmoothingEnabled: unknown
 
+  readonly pendingImages = new Map<string, RemoteImage>()
+  resolveAssetUrl?: CanvasNodeRequest['resolveAssetUrl']
   private ops: CanvasOp[] = []
   private timer: ReturnType<typeof setTimeout> | undefined
   private state: CanvasState = { ...INITIAL_STATE }
@@ -427,14 +435,15 @@ class RemoteCanvas2D {
     return false
   }
 
-  emitImage(imageId: string, src: string): void {
+  emitImage(image: RemoteImage, src: string): void {
+    this.pendingImages.set(image.id, image)
     this.send({
       type: 'canvas',
       pageId: this.pageId,
       canvasId: this.canvasId,
       kind: 'image',
-      imageId,
-      src,
+      imageId: image.id,
+      src: this.resolveAssetUrl?.(src) ?? src,
     })
   }
 
@@ -460,6 +469,7 @@ class RemoteCanvas2D {
   dispose(): void {
     if (this.timer !== undefined) clearTimeout(this.timer)
     this.timer = undefined
+    this.pendingImages.clear()
     this.ops.length = 0
     this.stateStack.length = 0
   }
@@ -485,15 +495,117 @@ class RemoteCanvas2D {
 }
 
 class RemoteCanvasNode {
-  constructor(private readonly recorder: RemoteCanvas2D) {}
+  private readonly frames = new Set<number>()
+  private released = false
+  private _width: number
+  private _height: number
+  private contextKind: '2d' | 'webgl' | null = null
+  webgl: RemoteWebGLRenderingContext | null = null
 
-  get width(): number { return this.recorder.width }
-  set width(value: number) { this.recorder.resize(Number(value) || 0, this.recorder.height, true) }
-  get height(): number { return this.recorder.height }
-  set height(value: number) { this.recorder.resize(this.recorder.width, Number(value) || 0, true) }
+  constructor(
+    private readonly send: CanvasSend,
+    private readonly pageId: string,
+    readonly canvasId: string,
+    private readonly recorder: RemoteCanvas2D,
+  ) {
+    this._width = recorder.width
+    this._height = recorder.height
+  }
 
-  getContext(type: string): RemoteCanvas2D | null {
-    return type === '2d' ? this.recorder : null
+  requestAnimationFrame(callback: (timestamp: number) => void): number {
+    if (this.released) return 0
+    const handle = requestAnimationFrame((timestamp) => {
+      if (!this.frames.delete(handle)) return
+      try {
+        callback(timestamp)
+      } finally {
+        if (!this.released) {
+          if (this.webgl) this.webgl.flushCommands()
+          else this.recorder.flush()
+        }
+      }
+    })
+    this.frames.add(handle)
+    return handle
+  }
+
+  cancelAnimationFrame(handle: number): void {
+    if (this.frames.delete(handle)) cancelAnimationFrame(handle)
+  }
+
+  dispose(): void {
+    this.released = true
+    for (const handle of this.frames) cancelAnimationFrame(handle)
+    this.frames.clear()
+    this.webgl?.dispose()
+    this.webgl = null
+  }
+
+  updateMeasuredSize(width: number, height: number): void {
+    if (this.contextKind === 'webgl') return
+    const nextWidth = width > 0 ? Math.round(width) : this._width
+    const nextHeight = height > 0 ? Math.round(height) : this._height
+    this._width = nextWidth
+    this._height = nextHeight
+    if (this.contextKind === '2d') {
+      this.recorder.resize(nextWidth, nextHeight)
+    } else {
+      this.recorder.width = nextWidth
+      this.recorder.height = nextHeight
+    }
+  }
+
+  get width(): number { return this._width }
+  set width(value: number) {
+    const next = Math.max(0, Math.round(Number(value) || 0))
+    this._width = next
+    if (this.contextKind === 'webgl' && this.webgl) {
+      this.webgl.resize(next, this._height, true)
+    } else if (this.contextKind === '2d') {
+      this.recorder.resize(next, this._height, true)
+    } else {
+      this.recorder.width = next
+    }
+  }
+
+  get height(): number { return this._height }
+  set height(value: number) {
+    const next = Math.max(0, Math.round(Number(value) || 0))
+    this._height = next
+    if (this.contextKind === 'webgl' && this.webgl) {
+      this.webgl.resize(this._width, next, true)
+    } else if (this.contextKind === '2d') {
+      this.recorder.resize(this._width, next, true)
+    } else {
+      this.recorder.height = next
+    }
+  }
+
+  getContext(type: string, options?: unknown): RemoteCanvas2D | RemoteWebGLRenderingContext | null {
+    if (type === '2d') {
+      if (this.contextKind === 'webgl') return null
+      this.contextKind = '2d'
+      this.recorder.width = this._width
+      this.recorder.height = this._height
+      return this.recorder
+    }
+    if (type === 'webgl' || type === 'experimental-webgl') {
+      if (this.contextKind === '2d') return null
+      this.contextKind = 'webgl'
+      if (!this.webgl) {
+        this.webgl = new RemoteWebGLRenderingContext(
+          this.send,
+          this.pageId,
+          this.canvasId,
+          this,
+          this._width || 300,
+          this._height || 150,
+          options,
+        )
+      }
+      return this.webgl
+    }
+    return null
   }
 
   createImage(): RemoteImage {
@@ -643,7 +755,10 @@ function createLegacyFacade(legacy: RemoteLegacyContext): Record<string, unknown
   return facade
 }
 
-export function createRemoteCanvasAdapter(send: CanvasSend): ServiceCanvasAdapter {
+export function createRemoteCanvasAdapter(send: CanvasSend): ServiceCanvasAdapter & {
+  receiveImageResult(pageId: string, canvasId: string, result: ImageResult): void
+  receiveWebGLError(pageId: string, canvasId: string, code: number): void
+} {
   const entries = new Map<string, CanvasEntry>()
 
   const keyFor = (pageId: string | undefined, canvasId: string): string => (
@@ -651,14 +766,15 @@ export function createRemoteCanvasAdapter(send: CanvasSend): ServiceCanvasAdapte
   )
 
   const ensure = (pageId: string | undefined, canvasId: string, width = 0, height = 0): CanvasEntry => {
-    const key = keyFor(pageId, canvasId)
+    const normalizedId = canvasId || 'canvas'
+    const key = keyFor(pageId, normalizedId)
     const existing = entries.get(key)
     if (existing) {
-      if (width > 0 || height > 0) existing.recorder.resize(width || existing.recorder.width, height || existing.recorder.height)
+      if (width > 0 || height > 0) existing.node.updateMeasuredSize(width, height)
       return existing
     }
-    const recorder = new RemoteCanvas2D(send, pageId ?? '', canvasId || 'canvas', width, height)
-    const node = new RemoteCanvasNode(recorder)
+    const recorder = new RemoteCanvas2D(send, pageId ?? '', normalizedId, width, height)
+    const node = new RemoteCanvasNode(send, pageId ?? '', normalizedId, recorder)
     const legacy = new RemoteLegacyContext(recorder)
     const entry: CanvasEntry = {
       recorder,
@@ -671,6 +787,17 @@ export function createRemoteCanvasAdapter(send: CanvasSend): ServiceCanvasAdapte
   }
 
   return {
+    receiveImageResult(pageId, canvasId, result) {
+      const images = entries.get(keyFor(pageId, canvasId))?.recorder.pendingImages
+      const image = images?.get(result.imageId)
+      if (!image) return
+      images!.delete(result.imageId)
+      if (result.loaded) image.markLoaded(result.width, result.height)
+      else image.markError()
+    },
+    receiveWebGLError(pageId, canvasId, code) {
+      entries.get(keyFor(pageId, canvasId))?.node.webgl?.recordWebViewError(code)
+    },
     createLegacyCanvasContext(canvasId, request = {}) {
       return ensure(request.pageId, canvasId).legacyFacade
     },
@@ -681,7 +808,8 @@ export function createRemoteCanvasAdapter(send: CanvasSend): ServiceCanvasAdapte
         request.width,
         request.height,
       )
-      return entry.node as unknown as CanvasNodeHandle
+      entry.recorder.resolveAssetUrl = request.resolveAssetUrl
+      return entry.node
     },
     releaseCanvasNode(request) {
       const keys = request.canvasId
@@ -690,12 +818,12 @@ export function createRemoteCanvasAdapter(send: CanvasSend): ServiceCanvasAdapte
       for (const key of keys) {
         const entry = entries.get(key)
         if (!entry) continue
+        entry.node.dispose()
         entry.recorder.dispose()
-        entry.recorder.flush()
         send({
           type: 'canvas',
           pageId: request.pageId ?? '',
-          canvasId: request.canvasId ?? '',
+          canvasId: entry.node.canvasId,
           kind: 'release',
         })
         entries.delete(key)

@@ -6,15 +6,24 @@
  * WKWebView and replays those calls with the WebKit 2D context.
  */
 
+import {
+  applyWebGLCommand,
+  createWebGLSurface,
+  disposeWebGLSurface,
+  type WebGLCommand,
+  type WebGLSurface,
+} from './webgl'
+
 type CanvasCommand = {
   type?: string
   pageId?: string
   canvasId?: string
-  kind?: 'ops' | 'image' | 'release'
+  kind?: 'ops' | 'image' | 'release' | 'webgl'
   ops?: unknown[]
   width?: number
   height?: number
   dpr?: number
+  present?: boolean
   imageId?: string
   src?: string
 }
@@ -29,9 +38,24 @@ type Surface = {
 }
 
 const surfaces = new Map<string, Surface>()
+const webglSurfaces = new Map<string, WebGLSurface>()
+const canvasImages = new Map<string, Map<string, HTMLImageElement>>()
 const waiting = new Map<string, CanvasCommand[]>()
 const retryTimers = new Map<string, ReturnType<typeof setTimeout>>()
+type ReportImage = (command: CanvasCommand, width: number, height: number, loaded: boolean) => void
+type ReportWebGLError = (canvasId: string, code: number) => void
+let reportImage: ReportImage | undefined
+let reportWebGLError: ReportWebGLError | undefined
 let installed = false
+
+function getImages(canvasId: string): Map<string, HTMLImageElement> {
+  let map = canvasImages.get(canvasId)
+  if (!map) {
+    map = new Map()
+    canvasImages.set(canvasId, map)
+  }
+  return map
+}
 
 function cssEscape(value: string): string {
   if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') return CSS.escape(value)
@@ -52,10 +76,10 @@ function findCanvas(canvasId: string): HTMLCanvasElement | null {
   return document.querySelector<HTMLCanvasElement>('canvas')
 }
 
-function createSurface(canvas: HTMLCanvasElement): Surface | null {
+function createSurface(canvas: HTMLCanvasElement, canvasId: string): Surface | null {
   const ctx = canvas.getContext('2d')
   if (!ctx) return null
-  return { canvas, ctx, images: new Map(), sized: false, history: [] }
+  return { canvas, ctx, images: getImages(canvasId), sized: false, history: [] }
 }
 
 function ensureSized(surface: Surface, command: CanvasCommand): void {
@@ -122,20 +146,19 @@ function resolveStyle(surface: Surface, value: unknown): string | CanvasGradient
 
 function applyCommand(surface: Surface, command: CanvasCommand, record = true): void {
   const { ctx } = surface
-  ensureSized(surface, command)
+  if (command.kind === 'ops') ensureSized(surface, command)
   if (record) {
     surface.history.push(command)
     if (surface.history.length > 8) surface.history.shift()
   }
 
-  if (command.kind === 'image' && command.imageId && command.src) {
+  if (command.kind === 'image' && command.imageId && typeof command.src === 'string') {
     const image = new Image()
     image.onload = () => {
       surface.images.set(command.imageId!, image)
+      reportImage?.(command, image.naturalWidth, image.naturalHeight, true)
     }
-    image.onerror = () => {
-      console.warn(`[tiny ios] canvas image failed: ${command.src}`)
-    }
+    image.onerror = () => reportImage?.(command, 0, 0, false)
     image.src = command.src
     return
   }
@@ -207,19 +230,100 @@ function applyCommand(surface: Surface, command: CanvasCommand, record = true): 
 }
 
 function releaseSurface(canvasId: string): void {
+  const surface = surfaces.get(canvasId)
+  if (surface?.replacementTimer) clearTimeout(surface.replacementTimer)
   surfaces.delete(canvasId)
+  const glSurface = webglSurfaces.get(canvasId)
+  if (glSurface) {
+    disposeWebGLSurface(glSurface)
+    webglSurfaces.delete(canvasId)
+  }
+  canvasImages.delete(canvasId)
   waiting.delete(canvasId)
   const timer = retryTimers.get(canvasId)
   if (timer) clearTimeout(timer)
   retryTimers.delete(canvasId)
-  const surface = surfaces.get(canvasId)
-  if (surface?.replacementTimer) clearTimeout(surface.replacementTimer)
+}
+
+function loadCanvasImage(canvasId: string, command: CanvasCommand): void {
+  if (!command.imageId || typeof command.src !== 'string') return
+  const images = getImages(canvasId)
+  const image = new Image()
+  image.onload = () => {
+    images.set(command.imageId!, image)
+    reportImage?.(command, image.naturalWidth, image.naturalHeight, true)
+  }
+  image.onerror = () => reportImage?.(command, 0, 0, false)
+  image.src = command.src
+}
+
+function extractInitAttrs(command: CanvasCommand): Record<string, unknown> | undefined {
+  for (const raw of command.ops ?? []) {
+    if (Array.isArray(raw) && raw[0] === 'init' && raw[3] && typeof raw[3] === 'object') {
+      return raw[3] as Record<string, unknown>
+    }
+  }
+  return undefined
+}
+
+function queueForRetry(canvasId: string, command: CanvasCommand): void {
+  const queue = waiting.get(canvasId) ?? []
+  queue.push(command)
+  if (queue.length > 256) queue.splice(0, queue.length - 256)
+  waiting.set(canvasId, queue)
+  if (!retryTimers.has(canvasId)) {
+    retryTimers.set(canvasId, setTimeout(() => {
+      retryTimers.delete(canvasId)
+      const pending = waiting.get(canvasId) ?? []
+      waiting.delete(canvasId)
+      for (const item of pending) enqueue(item)
+    }, 50))
+  }
+}
+
+function enqueueWebGL(canvasId: string, command: CanvasCommand): void {
+  const current = webglSurfaces.get(canvasId)
+  if (current && !current.canvas.isConnected) {
+    disposeWebGLSurface(current)
+    webglSurfaces.delete(canvasId)
+  }
+  const surface = webglSurfaces.get(canvasId) ?? (() => {
+    const canvas = findCanvas(canvasId)
+    if (!canvas) return null
+    const created = createWebGLSurface(canvas, extractInitAttrs(command))
+    if (created) webglSurfaces.set(canvasId, created)
+    return created
+  })()
+
+  if (!surface) {
+    queueForRetry(canvasId, command)
+    return
+  }
+
+  const pending = waiting.get(canvasId)
+  if (pending) {
+    waiting.delete(canvasId)
+    for (const item of pending) {
+      if (item.kind === 'webgl') {
+        applyWebGLCommand(surface, item as WebGLCommand, getImages(canvasId), reportWebGLError)
+      }
+    }
+  }
+  applyWebGLCommand(surface, command as WebGLCommand, getImages(canvasId), reportWebGLError)
 }
 
 function enqueue(command: CanvasCommand): void {
   const canvasId = String(command.canvasId || 'canvas')
   if (command.kind === 'release') {
     releaseSurface(canvasId)
+    return
+  }
+  if (command.kind === 'image') {
+    loadCanvasImage(canvasId, command)
+    return
+  }
+  if (command.kind === 'webgl') {
+    enqueueWebGL(canvasId, command)
     return
   }
   const current = surfaces.get(canvasId)
@@ -229,24 +333,13 @@ function enqueue(command: CanvasCommand): void {
   const surface = surfaces.get(canvasId) ?? (() => {
     const canvas = findCanvas(canvasId)
     if (!canvas) return null
-    const created = createSurface(canvas)
+    const created = createSurface(canvas, canvasId)
     if (created) surfaces.set(canvasId, created)
     return created
   })()
 
   if (!surface) {
-    const queue = waiting.get(canvasId) ?? []
-    queue.push(command)
-    if (queue.length > 256) queue.splice(0, queue.length - 256)
-    waiting.set(canvasId, queue)
-    if (!retryTimers.has(canvasId)) {
-      retryTimers.set(canvasId, setTimeout(() => {
-        retryTimers.delete(canvasId)
-        const pending = waiting.get(canvasId) ?? []
-        waiting.delete(canvasId)
-        for (const item of pending) enqueue(item)
-      }, 50))
-    }
+    queueForRetry(canvasId, command)
     return
   }
 
@@ -262,7 +355,7 @@ function enqueue(command: CanvasCommand): void {
     if (surface.canvas.isConnected) return
     const replacement = findCanvas(canvasId)
     if (!replacement) return
-    const next = createSurface(replacement)
+    const next = createSurface(replacement, canvasId)
     if (!next) return
     surfaces.set(canvasId, next)
     const history = surface.history.slice()
@@ -271,7 +364,9 @@ function enqueue(command: CanvasCommand): void {
   }, 200)
 }
 
-export function installRemoteCanvas(): void {
+export function installRemoteCanvas(report: ReportImage, onWebGLError?: ReportWebGLError): void {
+  reportImage = report
+  reportWebGLError = onWebGLError
   if (installed) return
   installed = true
   const nativeWindow = window as Window & {

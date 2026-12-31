@@ -1,6 +1,6 @@
 import { createApiHost, createGlobalEventHub } from '@tiny-devkit/api'
 import type { ApiContext } from '@tiny-devkit/api'
-import { bootServiceThread } from '@tiny-devkit/runtime'
+import { bootServiceThread, resolveAssetReference } from '@tiny-devkit/runtime'
 import type {
   RuntimeManifest,
   ServiceThreadRuntime,
@@ -88,6 +88,16 @@ export function startTinyService(app: TinyIOSApp): void {
   const canvas = createRemoteCanvasAdapter((payload) => {
     const send = host.__tinyCanvasSend
     if (typeof send === 'function') send(JSON.stringify(payload))
+  })
+  connection.onEvent('canvas', 'imageResult', (message) => {
+    const result = message.payload as { canvasId: string; imageId: string; loaded: boolean; width: number; height: number }
+    if (message.pageId && result) canvas.receiveImageResult(message.pageId, result.canvasId, result)
+  })
+  connection.onEvent('canvas', 'webglError', (message) => {
+    const payload = message.payload as { canvasId?: string; code?: number } | undefined
+    if (message.pageId && payload?.canvasId && typeof payload.code === 'number') {
+      canvas.receiveWebGLError(message.pageId, payload.canvasId, payload.code)
+    }
   })
   const { readSystemInfo } = installNativeSyncHost(host, transport, iosHost)
 
@@ -184,9 +194,13 @@ export function startTinyService(app: TinyIOSApp): void {
           canvasId: id ?? '',
           width,
           height,
-          resolveAssetUrl: (src) => (
-            apiContext.resolveAssetUrl?.(src, { sourcePath: runtime?.activePage?.path ?? '' }) ?? undefined
-          ),
+          resolveAssetUrl: (src) => {
+            const sourcePath = runtime?.activePage?.path ?? ''
+            const asset = resolveAssetReference(sourcePath, src)
+            if (!asset) return undefined
+            const url = apiContext.resolveAssetUrl?.(asset.path, { sourcePath })
+            return url ? url + asset.suffix : undefined
+          },
         })) ?? null
       ),
     })

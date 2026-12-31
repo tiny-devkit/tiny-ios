@@ -113,6 +113,13 @@ function bootNativeRenderEntry(options: {
       peerRole: 'host',
       capabilities: { role: 'render', mode: 'tree' },
     })
+    installRemoteCanvas((command, width, height, loaded) => {
+      connection.sendEvent('canvas', 'imageResult', {
+        canvasId: command.canvasId, imageId: command.imageId, width, height, loaded,
+      }, { pageId: options.pageId })
+    }, (canvasId, code) => {
+      connection.sendEvent('canvas', 'webglError', { canvasId, code }, { pageId: options.pageId })
+    })
     const runtime = bootTreeThread({
       connection,
       renderer: options.renderer,
@@ -146,7 +153,6 @@ const assetsBase = new URL(
   window.location.href,
 ).href
 
-installRemoteCanvas()
 
 const hostEvents = createRenderHostEventBus()
 // The iOS render WebView uses the native input proxy rather than WKWebView's
