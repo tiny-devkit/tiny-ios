@@ -84,7 +84,6 @@ final class NativeRenderSurface: NSObject, TinyRenderSurface, WKScriptMessageHan
     webView.backgroundColor = .white
     webView.isOpaque = false
     webView.scrollView.backgroundColor = .white
-    webView.scrollView.bounces = false
     webView.scrollView.contentInsetAdjustmentBehavior = .never
     webView.navigationDelegate = self
     self.webView = webView
