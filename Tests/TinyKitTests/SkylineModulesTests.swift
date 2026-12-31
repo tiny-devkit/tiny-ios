@@ -25,6 +25,7 @@ private final class MockSkylinePageGateway: SkylinePageCommandGateway {
     lastViewport = (width, height, scale)
   }
   func applyOpsBinary(data: Data) { appliedOpsBinary.append(data) }
+  func enqueueRenderOps(data: Data) {}
   func playAnimation(json: String) {}
   func clearAnimation(json: String) {}
   func setTextureId(nodeId: String, textureId: Int64) {}

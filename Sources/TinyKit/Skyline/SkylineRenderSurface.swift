@@ -30,6 +30,13 @@ final class SkylineRenderSurface: NSObject, TinyRenderSurface, SkylineNativeEven
   private let windowId: UInt32
   private var numericPageId: UInt32 = 0
   private var destroyed = false
+  private var pageConfig = PageShellConfig()
+  private var currentPageScrollTop: Double = 0
+  private var pullDownRefreshing = false
+  private var scrollToSeq: UInt32 = 0
+  private var refreshSeq: UInt32 = 0
+  private var lastScrollToTop: Float = 0
+  private var lastScrollToDurationMs: UInt32 = 0
 
   private let codec: SkylineBridgeCodec
   private var gateway: RustSkylinePageGateway!
@@ -112,6 +119,9 @@ final class SkylineRenderSurface: NSObject, TinyRenderSurface, SkylineNativeEven
       codec: codec,
       touchController: touchController
     )
+    self.eventTranslator.onPageScroll = { [weak self] top in
+      self?.currentPageScrollTop = top
+    }
     self.canvasRenderer = SkylineCanvasRenderer(
       textureHost: session.textureHost,
       gateway: gw, appRoot: appRoot, appId: appId, codec: codec
@@ -155,6 +165,106 @@ final class SkylineRenderSurface: NSObject, TinyRenderSurface, SkylineNativeEven
     guard !destroyed else { return }
     gateway.setInputFocused(numericNodeId: 0)
     session.hostView.endEditing(true)
+  }
+
+  func applyPageConfig(_ config: PageShellConfig) {
+    guard !destroyed else { return }
+    pageConfig = config
+    let bgColor = TinyColorParser.uiColor(fromHex: config.backgroundColor, fallback: .white)
+    if ownsSessionView {
+      session.hostView.backgroundColor = bgColor
+    }
+    pushPagePropsToFlutter()
+  }
+
+  func setPullDownRefreshing(_ active: Bool) {
+    guard !destroyed else { return }
+    pullDownRefreshing = active
+    refreshSeq &+= 1
+    if refreshSeq == 0 { refreshSeq = 1 }
+    pushPagePropsToFlutter()
+  }
+
+  func scrollTo(scrollTop: Double?, durationMs: Int, selector: String?, offsetTop: Double) {
+    guard !destroyed else { return }
+    var targetTop = scrollTop ?? 0
+    if let selector, !selector.isEmpty,
+       let targetNodeId = findNodeId(matchingSelector: selector) {
+      let measured = gateway.measure(ids: [targetNodeId])
+      if let rect = measured[targetNodeId] as? [String: Any],
+         let top = (rect["top"] as? NSNumber)?.doubleValue {
+        targetTop = max(0, currentPageScrollTop + top + offsetTop)
+      }
+    }
+    lastScrollToTop = Float(max(0, targetTop))
+    lastScrollToDurationMs = UInt32(max(0, durationMs))
+    scrollToSeq &+= 1
+    if scrollToSeq == 0 { scrollToSeq = 1 }
+    pushPagePropsToFlutter()
+  }
+
+  private func pushPagePropsToFlutter() {
+    let bg = TinyColorParser.rgbaBytes(fromHex: pageConfig.backgroundColor)
+    let bgTop = TinyColorParser.rgbaBytes(fromHex: pageConfig.backgroundColorTop, fallback: bg)
+    let bgBottom = TinyColorParser.rgbaBytes(fromHex: pageConfig.backgroundColorBottom, fallback: bg)
+    let textStyleByte: UInt8 = pageConfig.backgroundTextStyle == "light" ? 1 : 0
+    var flags: UInt8 = 0
+    if pageConfig.disableScroll { flags |= 1 }
+    if pageConfig.enablePullDownRefresh { flags |= 2 }
+    if pullDownRefreshing { flags |= 4 }
+
+    var data = Data(capacity: 47)
+    // Header: TSRO, version=1 (u16 LE), reserved=0 (u16 LE), op_count=1 (u32 LE)
+    data.append(contentsOf: [0x54, 0x53, 0x52, 0x4F])
+    appendLE(&data, UInt16(1))
+    appendLE(&data, UInt16(0))
+    appendLE(&data, UInt32(1))
+    // OpCode: SetPageProps = 0x53
+    data.append(0x53)
+    data.append(contentsOf: [bg.0, bg.1, bg.2, bg.3])
+    data.append(contentsOf: [bgTop.0, bgTop.1, bgTop.2, bgTop.3])
+    data.append(contentsOf: [bgBottom.0, bgBottom.1, bgBottom.2, bgBottom.3])
+    data.append(textStyleByte)
+    data.append(flags)
+    appendLE(&data, Float(pageConfig.onReachBottomDistance).bitPattern)
+    appendLE(&data, lastScrollToTop.bitPattern)
+    appendLE(&data, lastScrollToDurationMs)
+    appendLE(&data, scrollToSeq)
+    appendLE(&data, refreshSeq)
+    gateway.enqueueRenderOps(data: data)
+  }
+
+  private func appendLE<T: FixedWidthInteger>(_ data: inout Data, _ value: T) {
+    var le = value.littleEndian
+    withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+  }
+
+  private func findNodeId(matchingSelector raw: String) -> String? {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, let root = gateway.inspectTree() else { return nil }
+    let targetDomId: String? = trimmed.hasPrefix("#") ? String(trimmed.dropFirst()) : nil
+    let targetClass: String? = trimmed.hasPrefix(".") ? String(trimmed.dropFirst()) : nil
+    return searchTree(root, domId: targetDomId, className: targetClass)
+  }
+
+  private func searchTree(_ node: Any, domId: String?, className: String?) -> String? {
+    guard let dict = node as? [String: Any] else { return nil }
+    if let nodeId = dict["id"] as? String {
+      if let domId, (dict["domId"] as? String) == domId {
+        return nodeId
+      }
+      if let className, let classes = dict["classes"] as? [String], classes.contains(className) {
+        return nodeId
+      }
+    }
+    if let children = dict["children"] as? [Any] {
+      for child in children {
+        if let found = searchTree(child, domId: domId, className: className) {
+          return found
+        }
+      }
+    }
+    return nil
   }
 
   func sharesRenderHost(with other: any TinyRenderSurface) -> Bool {

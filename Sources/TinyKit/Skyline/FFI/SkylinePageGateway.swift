@@ -16,6 +16,7 @@ protocol SkylinePageCommandGateway: AnyObject {
   func appendSourceStylesheet(path: String, content: String, scopeId: UInt32)
   func setViewport(width: Float, height: Float, scale: Float)
   func applyOpsBinary(data: Data)
+  func enqueueRenderOps(data: Data)
   func playAnimation(json: String)
   func clearAnimation(json: String)
   func setTextureId(nodeId: String, textureId: Int64)
@@ -77,6 +78,13 @@ final class RustSkylinePageGateway: SkylinePageCommandGateway {
     data.withUnsafeBytes { raw in
       guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
       _ = tiny_skyline_page_apply_ops_binary(windowId, numericPageId, base, data.count)
+    }
+  }
+
+  func enqueueRenderOps(data: Data) {
+    data.withUnsafeBytes { raw in
+      guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
+      _ = tiny_skyline_page_enqueue_render_ops(windowId, numericPageId, base, data.count)
     }
   }
 

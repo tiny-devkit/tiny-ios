@@ -93,6 +93,15 @@ final class SkylineBridgeCodec {
     )
   }
 
+  func emitPageEvent(method: String, payload: [String: Any]) {
+    sendMessage(
+      kind: "event",
+      domain: "page",
+      method: method,
+      payload: payload
+    )
+  }
+
   func emitPointerEvent(name: String, hit: [String: Any], point: CGPoint, touchId: Int) {
     guard let targetId = hit["targetId"] as? String else { return }
     let rect = hit["rect"] as? [String: Any] ?? [:]

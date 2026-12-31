@@ -21,12 +21,19 @@ protocol TinyRenderSurface: AnyObject {
   func receiveCanvas(payload: String)
   func setVisible(_ visible: Bool)
   func dismissKeyboard()
+  func applyPageConfig(_ config: PageShellConfig)
+  func setPullDownRefreshing(_ active: Bool)
+  func scrollTo(scrollTop: Double?, durationMs: Int, selector: String?, offsetTop: Double)
   func sharesRenderHost(with other: any TinyRenderSurface) -> Bool
   func presentSharedHost(in container: UIView)
   func destroy()
 }
 
 extension TinyRenderSurface {
+  func applyPageConfig(_ config: PageShellConfig) {}
+  func setPullDownRefreshing(_ active: Bool) {}
+  func scrollTo(scrollTop: Double?, durationMs: Int, selector: String?, offsetTop: Double) {}
+
   func sharesRenderHost(with other: any TinyRenderSurface) -> Bool {
     false
   }

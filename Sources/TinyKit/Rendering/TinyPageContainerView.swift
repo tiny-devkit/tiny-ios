@@ -13,13 +13,16 @@ final class TinyPageContainerView: UIView {
   private var nav: NavState
   private var title: String
   private var canBack: Bool
+  private var showHome: Bool
   private let onBack: () -> Void
+  private let onHome: () -> Void
 
   private let navBarView = UIView()
   private let hairlineView = UIView()
   private let titleLabel = UILabel()
   private let loadingSpinner = UIActivityIndicatorView(style: .medium)
   private let backButton = UIButton(type: .system)
+  private let homeButton = UIButton(type: .system)
 
   init(
     contentView: UIView,
@@ -27,14 +30,18 @@ final class TinyPageContainerView: UIView {
     nav: NavState,
     title: String,
     canBack: Bool,
-    onBack: @escaping () -> Void
+    showHome: Bool = false,
+    onBack: @escaping () -> Void,
+    onHome: @escaping () -> Void = {}
   ) {
     self.contentView = contentView
     self.fallbackSafeAreaTop = safeAreaTop
     self.nav = nav
     self.title = title
     self.canBack = canBack
+    self.showHome = showHome
     self.onBack = onBack
+    self.onHome = onHome
     super.init(frame: .zero)
 
     backgroundColor = .white
@@ -63,7 +70,12 @@ final class TinyPageContainerView: UIView {
     backButton.addTarget(self, action: #selector(handleBackTap), for: .touchUpInside)
     navBarView.addSubview(backButton)
 
-    applyNavAppearance()
+    let homeSymbolConfig = UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)
+    homeButton.setImage(UIImage(systemName: "house", withConfiguration: homeSymbolConfig), for: .normal)
+    homeButton.addTarget(self, action: #selector(handleHomeTap), for: .touchUpInside)
+    navBarView.addSubview(homeButton)
+
+    applyNavAppearance(animation: nil)
   }
 
   @available(*, unavailable)
@@ -73,12 +85,23 @@ final class TinyPageContainerView: UIView {
 
   var isCustomNavigation: Bool { nav.custom }
 
-  func updateNav(nav: NavState, title: String, canBack: Bool) {
+  func setPageBackgroundColor(_ color: UIColor) {
+    backgroundColor = color
+  }
+
+  func updateNav(
+    nav: NavState,
+    title: String,
+    canBack: Bool,
+    showHome: Bool? = nil,
+    animation: NavColorAnimation? = nil
+  ) {
     let layoutChanged = self.nav.custom != nav.custom
     self.nav = nav
     self.title = title
     self.canBack = canBack
-    applyNavAppearance()
+    if let showHome { self.showHome = showHome }
+    applyNavAppearance(animation: animation)
     if layoutChanged {
       setNeedsLayout()
       layoutIfNeeded()
@@ -111,6 +134,8 @@ final class TinyPageContainerView: UIView {
     hairlineView.frame = CGRect(x: 0, y: navTotalHeight - 0.5, width: width, height: 0.5)
 
     backButton.frame = CGRect(x: 8, y: topInset + (barHeight - 34) * 0.5, width: 34, height: 34)
+    let homeX: CGFloat = canBack ? 44 : 10
+    homeButton.frame = CGRect(x: homeX, y: topInset + (barHeight - 34) * 0.5, width: 34, height: 34)
     let maxTitleWidth = max(0, width - 216)
     if nav.loading {
       let textW = min(maxTitleWidth - 22, ceil(titleLabel.intrinsicContentSize.width))
@@ -131,20 +156,36 @@ final class TinyPageContainerView: UIView {
     bringSubviewToFront(navBarView)
   }
 
-  private func applyNavAppearance() {
+  private func applyNavAppearance(animation: NavColorAnimation?) {
     let foreground: UIColor = nav.textStyle == "white" ? .white : .black
-    navBarView.backgroundColor = Self.color(fromHex: nav.backgroundColor)
+    let targetBg = TinyColorParser.uiColor(fromHex: nav.backgroundColor, fallback: .white)
     titleLabel.text = title
-    titleLabel.textColor = foreground
-    loadingSpinner.color = foreground
     if nav.loading {
       loadingSpinner.startAnimating()
     } else {
       loadingSpinner.stopAnimating()
     }
-    backButton.tintColor = foreground
     backButton.isHidden = !canBack
+    homeButton.isHidden = !showHome
     navBarView.isHidden = nav.custom
+
+    let applyColors = {
+      self.navBarView.backgroundColor = targetBg
+      self.titleLabel.textColor = foreground
+      self.loadingSpinner.color = foreground
+      self.backButton.tintColor = foreground
+      self.homeButton.tintColor = foreground
+    }
+    if let animation, animation.durationMs > 0 {
+      UIView.animate(
+        withDuration: TimeInterval(animation.durationMs) / 1000.0,
+        delay: 0,
+        options: [animation.uiViewCurveOption, .beginFromCurrentState, .allowUserInteraction],
+        animations: applyColors
+      )
+    } else {
+      applyColors()
+    }
     setNeedsLayout()
   }
 
@@ -152,29 +193,7 @@ final class TinyPageContainerView: UIView {
     onBack()
   }
 
-  private static func color(fromHex raw: String) -> UIColor {
-    let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "#", with: "")
-    var value: UInt64 = 0
-    guard Scanner(string: cleaned).scanHexInt64(&value) else { return .white }
-    switch cleaned.count {
-    case 3:
-      let r = CGFloat((value >> 8) & 0xF) / 15.0
-      let g = CGFloat((value >> 4) & 0xF) / 15.0
-      let b = CGFloat(value & 0xF) / 15.0
-      return UIColor(red: r, green: g, blue: b, alpha: 1)
-    case 6:
-      let r = CGFloat((value >> 16) & 0xFF) / 255.0
-      let g = CGFloat((value >> 8) & 0xFF) / 255.0
-      let b = CGFloat(value & 0xFF) / 255.0
-      return UIColor(red: r, green: g, blue: b, alpha: 1)
-    case 8:
-      let a = CGFloat((value >> 24) & 0xFF) / 255.0
-      let r = CGFloat((value >> 16) & 0xFF) / 255.0
-      let g = CGFloat((value >> 8) & 0xFF) / 255.0
-      let b = CGFloat(value & 0xFF) / 255.0
-      return UIColor(red: r, green: g, blue: b, alpha: a)
-    default:
-      return .white
-    }
+  @objc private func handleHomeTap() {
+    onHome()
   }
 }

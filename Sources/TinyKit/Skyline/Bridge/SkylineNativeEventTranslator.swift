@@ -11,6 +11,7 @@ final class SkylineNativeEventTranslator {
   private let codec: SkylineBridgeCodec
   private let touchController: SkylineTouchGestureController
   var onRequestNavigateBack: (() -> Void)?
+  var onPageScroll: ((Double) -> Void)?
 
   init(
     pageId: String,
@@ -196,6 +197,29 @@ final class SkylineNativeEventTranslator {
         "requestId": jsonObj["requestId"] ?? 0,
         "pngBase64": jsonObj["pngBase64"] ?? "",
       ])
+
+    case 29: // TINY_SKYLINE_EVT_PAGE_SCROLL
+      let scrollTop = (jsonObj["scrollTop"] as? NSNumber)?.doubleValue ?? 0
+      let scrollLeft = (jsonObj["scrollLeft"] as? NSNumber)?.doubleValue ?? 0
+      onPageScroll?(scrollTop)
+      codec.emitPageEvent(method: "scroll", payload: [
+        "scrollTop": scrollTop,
+        "scrollLeft": scrollLeft,
+      ])
+
+    case 30: // TINY_SKYLINE_EVT_PAGE_REACH_BOTTOM
+      codec.emitPageEvent(method: "reachBottom", payload: [
+        "scrollTop": jsonObj["scrollTop"] ?? 0,
+        "scrollHeight": jsonObj["scrollHeight"] ?? 0,
+      ])
+
+    case 31: // TINY_SKYLINE_EVT_PAGE_PULL_DOWN_REFRESH
+      codec.emitPageEvent(method: "pullDownRefresh", payload: [
+        "distance": jsonObj["dy"] ?? 0,
+      ])
+
+    case 32: // TINY_SKYLINE_EVT_PAGE_SCROLL_DONE
+      break
 
     default:
       break

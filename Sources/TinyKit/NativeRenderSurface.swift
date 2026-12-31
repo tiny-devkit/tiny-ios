@@ -25,6 +25,14 @@ final class NativeRenderSurface: NSObject, TinyRenderSurface, WKScriptMessageHan
   private var ready = false
   private var pendingFrames: [String] = []
   private var pendingHostEvents: [[String: Any]] = []
+  private var pageConfig = PageShellConfig()
+  private let refreshHeaderView = TinyPullDownRefreshHeaderView()
+  private var topOverscrollBackdrop: UIView?
+  private var scrollOffsetObservation: NSKeyValueObservation?
+  private var isPullDownRefreshing = false
+  private var isGesturePullDownRefreshing = false
+  private var isProgrammaticPullDownRefreshing = false
+  private var pullDownEventSeq = 0
 
   init(
     pageId: String,
@@ -84,6 +92,7 @@ final class NativeRenderSurface: NSObject, TinyRenderSurface, WKScriptMessageHan
     webView.backgroundColor = .white
     webView.isOpaque = false
     webView.scrollView.backgroundColor = .white
+    webView.scrollView.alwaysBounceHorizontal = false
     webView.scrollView.contentInsetAdjustmentBehavior = .never
     webView.navigationDelegate = self
     self.webView = webView
@@ -92,6 +101,22 @@ final class NativeRenderSurface: NSObject, TinyRenderSurface, WKScriptMessageHan
     webView.frame = view.bounds
     webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     view.addSubview(webView)
+    refreshHeaderView.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: 0)
+    refreshHeaderView.autoresizingMask = [.flexibleWidth]
+    view.addSubview(refreshHeaderView)
+
+    webView.scrollView.panGestureRecognizer.addTarget(
+      self,
+      action: #selector(handleScrollViewPan(_:))
+    )
+    scrollOffsetObservation = webView.scrollView.observe(
+      \.contentOffset,
+      options: [.new]
+    ) { [weak self] _, _ in
+      MainActor.assumeIsolated {
+        self?.updatePullDownHeaderForScrollOffset()
+      }
+    }
 
     var components = URLComponents()
     components.scheme = "tinyapp"
@@ -163,7 +188,204 @@ final class NativeRenderSurface: NSObject, TinyRenderSurface, WKScriptMessageHan
     webView.endEditing(true)
   }
 
+  func applyPageConfig(_ config: PageShellConfig) {
+    pageConfig = config
+    webView.scrollView.isScrollEnabled = !config.disableScroll
+    webView.scrollView.bounces = !config.disableScroll
+    webView.scrollView.alwaysBounceVertical = config.enablePullDownRefresh && !config.disableScroll
+
+    let bgColor = TinyColorParser.uiColor(fromHex: config.backgroundColor, fallback: .white)
+    let topColor = TinyColorParser.uiColor(fromHex: config.backgroundColorTop, fallback: bgColor)
+    let bottomColor = TinyColorParser.uiColor(fromHex: config.backgroundColorBottom, fallback: bgColor)
+    view.backgroundColor = bgColor
+    webView.backgroundColor = .white
+    webView.scrollView.backgroundColor = bottomColor
+
+    if config.backgroundColorTop.lowercased() != config.backgroundColorBottom.lowercased() {
+      let backdrop = topOverscrollBackdrop ?? {
+        let v = UIView(frame: CGRect(x: 0, y: -1200, width: max(webView.bounds.width, 1024), height: 1200))
+        v.autoresizingMask = [.flexibleWidth]
+        v.isUserInteractionEnabled = false
+        webView.scrollView.insertSubview(v, at: 0)
+        topOverscrollBackdrop = v
+        return v
+      }()
+      backdrop.backgroundColor = topColor
+      backdrop.isHidden = false
+    } else {
+      topOverscrollBackdrop?.isHidden = true
+    }
+
+    let lightDots = config.backgroundTextStyle.lowercased() == "light"
+    refreshHeaderView.configure(backdropColor: topColor, lightDots: lightDots)
+    if !config.enablePullDownRefresh || config.disableScroll {
+      setPullDownRefreshing(false)
+    }
+
+    sendHostEvent(name: "pageBehavior", payload: [
+      "enablePullDownRefresh": config.enablePullDownRefresh,
+      "onReachBottomDistance": Double(config.onReachBottomDistance),
+      "disableScroll": config.disableScroll,
+      "backgroundColor": config.backgroundColor,
+      "nativePullDownRefresh": true,
+    ])
+    sendHostEvent(name: "pageBackground", payload: [
+      "backgroundColor": config.backgroundColor,
+      "backgroundColorTop": config.backgroundColorTop,
+      "backgroundColorBottom": config.backgroundColorBottom,
+      "backgroundTextStyle": config.backgroundTextStyle,
+    ])
+  }
+
+  func setPullDownRefreshing(_ active: Bool) {
+    if active {
+      guard pageConfig.enablePullDownRefresh && !pageConfig.disableScroll else { return }
+      if isPullDownRefreshing { return }
+      isPullDownRefreshing = true
+      isProgrammaticPullDownRefreshing = true
+      isGesturePullDownRefreshing = false
+      let threshold = TinyPullDownRefreshHeaderView.threshold
+      refreshHeaderView.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: threshold)
+      refreshHeaderView.update(pullHeight: threshold, refreshing: true)
+      view.bringSubviewToFront(refreshHeaderView)
+      // Match WeChat iOS: slide the WebView down in place to reveal the 3-dot
+      // refresh header without scrolling the document back to top.
+      UIView.animate(
+        withDuration: 0.25,
+        delay: 0,
+        options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]
+      ) {
+        self.webView.transform = CGAffineTransform(translationX: 0, y: threshold)
+      }
+      return
+    }
+
+    guard isPullDownRefreshing || isGesturePullDownRefreshing || isProgrammaticPullDownRefreshing else {
+      return
+    }
+    let wasProgrammatic = isProgrammaticPullDownRefreshing
+    let wasGesture = isGesturePullDownRefreshing
+    isPullDownRefreshing = false
+    isProgrammaticPullDownRefreshing = false
+    isGesturePullDownRefreshing = false
+
+    if wasProgrammatic {
+      UIView.animate(
+        withDuration: 0.25,
+        delay: 0,
+        options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
+        animations: {
+          self.webView.transform = .identity
+          self.refreshHeaderView.frame = CGRect(x: 0, y: 0, width: self.view.bounds.width, height: 0)
+        },
+        completion: { _ in
+          if !self.isPullDownRefreshing {
+            self.refreshHeaderView.update(pullHeight: 0, refreshing: false)
+          }
+        }
+      )
+    } else if wasGesture {
+      UIView.animate(
+        withDuration: 0.25,
+        delay: 0,
+        options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
+        animations: {
+          var inset = self.webView.scrollView.contentInset
+          inset.top = 0
+          self.webView.scrollView.contentInset = inset
+          if self.webView.scrollView.contentOffset.y < 0 {
+            self.webView.scrollView.contentOffset.y = 0
+          }
+        },
+        completion: { _ in
+          if !self.isPullDownRefreshing {
+            self.updatePullDownHeaderForScrollOffset()
+          }
+        }
+      )
+    } else {
+      refreshHeaderView.update(pullHeight: 0, refreshing: false)
+    }
+  }
+
+  private func updatePullDownHeaderForScrollOffset() {
+    guard !isProgrammaticPullDownRefreshing else { return }
+    guard pageConfig.enablePullDownRefresh && !pageConfig.disableScroll else {
+      refreshHeaderView.update(pullHeight: 0, refreshing: false)
+      return
+    }
+    let pull = max(0, -webView.scrollView.contentOffset.y)
+    refreshHeaderView.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: pull)
+    refreshHeaderView.update(pullHeight: pull, refreshing: isGesturePullDownRefreshing)
+    if pull > 0.5 {
+      view.bringSubviewToFront(refreshHeaderView)
+    }
+  }
+
+  @objc private func handleScrollViewPan(_ gesture: UIPanGestureRecognizer) {
+    guard pageConfig.enablePullDownRefresh && !pageConfig.disableScroll else { return }
+    guard !isPullDownRefreshing else { return }
+    guard gesture.state == .ended || gesture.state == .cancelled else { return }
+    let pull = -webView.scrollView.contentOffset.y
+    guard pull >= TinyPullDownRefreshHeaderView.threshold else { return }
+
+    isPullDownRefreshing = true
+    isGesturePullDownRefreshing = true
+    isProgrammaticPullDownRefreshing = false
+    let threshold = TinyPullDownRefreshHeaderView.threshold
+    var inset = webView.scrollView.contentInset
+    inset.top = threshold
+    webView.scrollView.contentInset = inset
+    refreshHeaderView.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: max(pull, threshold))
+    refreshHeaderView.update(pullHeight: max(pull, threshold), refreshing: true)
+    view.bringSubviewToFront(refreshHeaderView)
+    emitPullDownRefreshEvent()
+  }
+
+  func scrollTo(scrollTop: Double?, durationMs: Int, selector: String?, offsetTop: Double) {
+    var payload: [String: Any] = [
+      "duration": max(0, durationMs),
+      "offsetTop": offsetTop,
+    ]
+    if let scrollTop { payload["scrollTop"] = scrollTop }
+    if let selector, !selector.isEmpty { payload["selector"] = selector }
+    sendHostEvent(name: "pageScrollTo", payload: payload)
+  }
+
+  private func emitPullDownRefreshEvent() {
+    pullDownEventSeq += 1
+    let frame: [String: Any] = [
+      "protocolVersion": 1,
+      "messages": [[
+        "protocolVersion": 1,
+        "messageId": "ios-pdr-\(pageId)-\(pullDownEventSeq)",
+        "kind": "event",
+        "domain": "page",
+        "method": "pullDownRefresh",
+        "source": "render",
+        "target": "host",
+        "pageId": pageId,
+        "payload": [:],
+        "timestamp": UInt64(Date().timeIntervalSince1970 * 1000),
+      ]],
+    ]
+    if let data = try? JSONSerialization.data(withJSONObject: frame),
+       let json = String(data: data, encoding: .utf8) {
+      onFrame?(json)
+    }
+  }
+
   func destroy() {
+    scrollOffsetObservation?.invalidate()
+    scrollOffsetObservation = nil
+    webView.scrollView.panGestureRecognizer.removeTarget(
+      self,
+      action: #selector(handleScrollViewPan(_:))
+    )
+    refreshHeaderView.releaseResources()
+    refreshHeaderView.removeFromSuperview()
+    topOverscrollBackdrop?.removeFromSuperview()
+    topOverscrollBackdrop = nil
     sameLayerHost.detachAll()
     webView.configuration.userContentController.removeScriptMessageHandler(forName: "tinyRender")
     webView.stopLoading()

@@ -90,6 +90,9 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
   }
 
   private var pageNavOverrides: [String: NavOverride] = [:]
+  private var pagePaths: [String: String] = [:]
+  private var pageShellConfigs: [String: PageShellConfig] = [:]
+  private var pageHomeButtonHidden: Set<String> = []
   private var currentUIState: HostUIState?
   private var nativePicker: NativePickerController?
   private var pickerSessionId: String?
@@ -315,8 +318,10 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
   func updateWindowSize(width: CGFloat, height: CGFloat) {
     guard width > 0, height > 0 else { return }
     if viewportSize.width == width, viewportSize.height == height { return }
+    let hadInitialSize = viewportSize.width > 0 && viewportSize.height > 0
     viewportSize = CGSize(width: width, height: height)
     systemInfo = hostInfo.systemInfo(windowWidth: width, windowHeight: height)
+    guard hadInitialSize else { return }
     try? core?.command([
       "type": "resize",
       "width": Int(width.rounded()),
@@ -886,14 +891,24 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
     }
     deferredDestroyIds.remove(pageId)
     surfaces[pageId] = surface
+    let shellConfig = resolvePageShellConfig(forPath: path)
+    pagePaths[pageId] = path
+    pageShellConfigs[pageId] = shellConfig
+    surface.applyPageConfig(shellConfig)
     let stackCount = core?.pageStack().count ?? 0
+    let canBack = stackCount > 1
     let pageContainer = TinyPageContainerView(
       contentView: surface.view,
       safeAreaTop: hostInfo.safeAreaTop,
       nav: navConfig.nav,
       title: navConfig.title,
-      canBack: stackCount > 1,
-      onBack: { [weak self] in self?.back(delta: 1) }
+      canBack: canBack,
+      showHome: shouldShowHomeButton(pageId: pageId, path: path, canBack: canBack),
+      onBack: { [weak self] in self?.back(delta: 1) },
+      onHome: { [weak self] in self?.reLaunchHome() }
+    )
+    pageContainer.setPageBackgroundColor(
+      TinyColorParser.uiColor(fromHex: shellConfig.backgroundColor, fallback: .white)
     )
     pageContainer.frame = container.bounds
     pageContainer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -928,6 +943,9 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
       if let previousId {
         (surfaces[previousId] as? NativeRenderSurface)?.sameLayerHost.detachAll()
       }
+    }
+    if let orient = pageShellConfigs[pageId]?.pageOrientation {
+      TinyOrientationManager.apply(orientation: orient)
     }
     guard let newSurface = surfaces[pageId] else {
       activePageId = pageId
@@ -1268,6 +1286,10 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
     }
     surfaces.removeValue(forKey: pageId)?.destroy()
     pageContainers.removeValue(forKey: pageId)?.removeFromSuperview()
+    pagePaths.removeValue(forKey: pageId)
+    pageShellConfigs.removeValue(forKey: pageId)
+    pageHomeButtonHidden.remove(pageId)
+    pageNavOverrides.removeValue(forKey: pageId)
   }
 
   func setAppVisible(_ visible: Bool) {
@@ -1285,14 +1307,21 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
       currentUIState = uiState
       HostDebug.log("native UIState built \(uiState.path) \(uiState.title)")
       if let targetPageId = uiState.pageId {
+        let showHome = shouldShowHomeButton(pageId: targetPageId, path: uiState.path, canBack: uiState.canBack)
         if let sky = surfaces[targetPageId] as? SkylineRenderSurface,
            let sharedOwner = sky.session.hostView.superview as? TinyPageContainerView {
-          sharedOwner.updateNav(nav: uiState.nav, title: uiState.title, canBack: uiState.canBack)
+          sharedOwner.updateNav(
+            nav: uiState.nav,
+            title: uiState.title,
+            canBack: uiState.canBack,
+            showHome: showHome
+          )
         } else {
           pageContainers[targetPageId]?.updateNav(
             nav: uiState.nav,
             title: uiState.title,
-            canBack: uiState.canBack
+            canBack: uiState.canBack,
+            showHome: showHome
           )
         }
       }
@@ -1302,14 +1331,68 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
     }
   }
 
-  private func resolveNavConfig(forPath rawPath: String, pageId: String? = nil) -> (title: String, nav: NavState) {
+  private func mergedWindowConfig(forPath rawPath: String) -> [String: Any] {
     let normalized = rawPath.hasPrefix("/") ? String(rawPath.dropFirst()) : rawPath
     let pages = manifest["pages"] as? [[String: Any]] ?? []
     let page = pages.first { ($0["path"] as? String) == normalized }
-    let appWindow = ((manifest["app"] as? [String: Any])?["configuration"] as? [String: Any])
+    let appEffective = ((manifest["app"] as? [String: Any])?["configuration"] as? [String: Any])
       .flatMap { $0["effective"] as? [String: Any] } ?? [:]
+    let appWindow = (appEffective["window"] as? [String: Any]) ?? appEffective
     let pageConfig = ((page?["configuration"] as? [String: Any])?["effective"] as? [String: Any]) ?? [:]
-    let merged = appWindow.merging(pageConfig) { _, new in new }
+    return appWindow.merging(pageConfig) { _, new in new }
+  }
+
+  private func resolvePageShellConfig(forPath rawPath: String) -> PageShellConfig {
+    let merged = mergedWindowConfig(forPath: rawPath)
+    let bg = (merged["backgroundColor"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "#ffffff"
+    let bgTop = (merged["backgroundColorTop"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? bg
+    let bgBottom = (merged["backgroundColorBottom"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? bg
+    let textStyle = (merged["backgroundTextStyle"] as? String) == "light" ? "light" : "dark"
+    let rawOrient = (merged["pageOrientation"] as? String) ?? "portrait"
+    let orientation = (rawOrient == "landscape" || rawOrient == "auto") ? rawOrient : "portrait"
+    let reachDist = (merged["onReachBottomDistance"] as? NSNumber)?.doubleValue ?? 50.0
+    return PageShellConfig(
+      enablePullDownRefresh: (merged["enablePullDownRefresh"] as? Bool) == true,
+      onReachBottomDistance: CGFloat(max(0, reachDist)),
+      disableScroll: (merged["disableScroll"] as? Bool) == true,
+      backgroundColor: bg,
+      backgroundColorTop: bgTop,
+      backgroundColorBottom: bgBottom,
+      backgroundTextStyle: textStyle,
+      pageOrientation: orientation,
+      homeButton: merged["homeButton"] as? Bool
+    )
+  }
+
+  private func isTabPage(_ rawPath: String) -> Bool {
+    let normalized = rawPath.hasPrefix("/") ? String(rawPath.dropFirst()) : rawPath
+    let appEffective = ((manifest["app"] as? [String: Any])?["configuration"] as? [String: Any])
+      .flatMap { $0["effective"] as? [String: Any] } ?? [:]
+    guard let tabBar = appEffective["tabBar"] as? [String: Any],
+          let list = tabBar["list"] as? [[String: Any]] else {
+      return false
+    }
+    return list.contains { ($0["pagePath"] as? String) == normalized }
+  }
+
+  private func shouldShowHomeButton(pageId: String, path: String, canBack: Bool) -> Bool {
+    if pageHomeButtonHidden.contains(pageId) { return false }
+    if let explicit = pageShellConfigs[pageId]?.homeButton { return explicit }
+    let normalized = path.hasPrefix("/") ? String(path.dropFirst()) : path
+    let firstNorm = app.firstPage.hasPrefix("/") ? String(app.firstPage.dropFirst()) : app.firstPage
+    return !canBack && !isTabPage(normalized) && normalized != firstNorm
+  }
+
+  private func parseNavAnimation(_ raw: Any?) -> NavColorAnimation? {
+    guard let dict = raw as? [String: Any] else { return nil }
+    let duration = (dict["duration"] as? NSNumber)?.intValue ?? 0
+    guard duration > 0 else { return nil }
+    let timing = (dict["timingFunc"] as? String) ?? "linear"
+    return NavColorAnimation(durationMs: duration, timingFunc: timing)
+  }
+
+  private func resolveNavConfig(forPath rawPath: String, pageId: String? = nil) -> (title: String, nav: NavState) {
+    let merged = mergedWindowConfig(forPath: rawPath)
     let ov = pageId.flatMap { pageNavOverrides[$0] }
     let baseTitle = (merged["navigationBarTitleText"] as? String).flatMap { $0.isEmpty ? nil : $0 }
       ?? app.title
@@ -1325,7 +1408,7 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
     return (title: title, nav: nav)
   }
 
-  private func applyDynamicNavUpdate(for targetPageId: String) {
+  private func applyDynamicNavUpdate(for targetPageId: String, animation: NavColorAnimation? = nil) {
     guard let cur = currentUIState else { return }
     let navConfig = resolveNavConfig(forPath: cur.path, pageId: targetPageId)
     let updated = HostUIState(
@@ -1337,19 +1420,68 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
       nav: targetPageId == cur.pageId ? navConfig.nav : cur.nav,
       tabBar: cur.tabBar
     )
+    let showHome = shouldShowHomeButton(pageId: targetPageId, path: cur.path, canBack: cur.canBack)
     if let sky = surfaces[targetPageId] as? SkylineRenderSurface,
        let sharedOwner = sky.session.hostView.superview as? TinyPageContainerView {
-      sharedOwner.updateNav(nav: navConfig.nav, title: navConfig.title, canBack: cur.canBack)
+      sharedOwner.updateNav(
+        nav: navConfig.nav,
+        title: navConfig.title,
+        canBack: cur.canBack,
+        showHome: showHome,
+        animation: animation
+      )
     } else {
       pageContainers[targetPageId]?.updateNav(
         nav: navConfig.nav,
         title: navConfig.title,
-        canBack: cur.canBack
+        canBack: cur.canBack,
+        showHome: showHome,
+        animation: animation
       )
     }
     if targetPageId == cur.pageId {
       currentUIState = updated
       onUIState?(updated)
+    }
+  }
+
+  private func applyPageBackgroundUpdate(for targetPageId: String, params: [String: Any]) {
+    var cfg = pageShellConfigs[targetPageId] ?? PageShellConfig()
+    if let bg = params["backgroundColor"] as? String, !bg.isEmpty {
+      cfg.backgroundColor = bg
+      if (params["backgroundColorTop"] as? String)?.isEmpty != false {
+        cfg.backgroundColorTop = bg
+      }
+      if (params["backgroundColorBottom"] as? String)?.isEmpty != false {
+        cfg.backgroundColorBottom = bg
+      }
+    }
+    if let top = params["backgroundColorTop"] as? String, !top.isEmpty {
+      cfg.backgroundColorTop = top
+    }
+    if let bottom = params["backgroundColorBottom"] as? String, !bottom.isEmpty {
+      cfg.backgroundColorBottom = bottom
+    }
+    pageShellConfigs[targetPageId] = cfg
+    surfaces[targetPageId]?.applyPageConfig(cfg)
+    pageContainers[targetPageId]?.setPageBackgroundColor(
+      TinyColorParser.uiColor(fromHex: cfg.backgroundColor, fallback: .white)
+    )
+  }
+
+  private func applyPageTextStyleUpdate(for targetPageId: String, textStyle: String) {
+    var cfg = pageShellConfigs[targetPageId] ?? PageShellConfig()
+    cfg.backgroundTextStyle = textStyle == "light" ? "light" : "dark"
+    pageShellConfigs[targetPageId] = cfg
+    surfaces[targetPageId]?.applyPageConfig(cfg)
+  }
+
+  private func applyPageOrientationUpdate(for targetPageId: String, orientation: String) {
+    var cfg = pageShellConfigs[targetPageId] ?? PageShellConfig()
+    cfg.pageOrientation = (orientation == "landscape" || orientation == "auto") ? orientation : "portrait"
+    pageShellConfigs[targetPageId] = cfg
+    if targetPageId == activePageId {
+      TinyOrientationManager.apply(orientation: cfg.pageOrientation)
     }
   }
 
@@ -1419,7 +1551,28 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
           ov.textStyle = (lower == "#ffffff" || lower == "#fff" || lower == "white") ? "white" : "black"
         }
         pageNavOverrides[targetPageId] = ov
-        applyDynamicNavUpdate(for: targetPageId)
+        applyDynamicNavUpdate(for: targetPageId, animation: parseNavAnimation(payload["animation"]))
+      }
+      try? core?.renderHostResult(requestId: requestId, result: ["status": "ok"])
+      return
+    }
+    if method == "page.backgroundColor" {
+      if let targetPageId = pageId.isEmpty ? activePageId : pageId {
+        applyPageBackgroundUpdate(for: targetPageId, params: payload)
+      }
+      try? core?.renderHostResult(requestId: requestId, result: ["status": "ok"])
+      return
+    }
+    if method == "page.backgroundTextStyle" {
+      if let targetPageId = pageId.isEmpty ? activePageId : pageId {
+        applyPageTextStyleUpdate(for: targetPageId, textStyle: payload["textStyle"] as? String ?? "dark")
+      }
+      try? core?.renderHostResult(requestId: requestId, result: ["status": "ok"])
+      return
+    }
+    if method == "page.orientation" {
+      if let targetPageId = pageId.isEmpty ? activePageId : pageId {
+        applyPageOrientationUpdate(for: targetPageId, orientation: payload["orientation"] as? String ?? "portrait")
       }
       try? core?.renderHostResult(requestId: requestId, result: ["status": "ok"])
       return
@@ -2835,6 +2988,25 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
     controller.present(alert, animated: true)
   }
 
+  private func presentUnloadConfirmAlert(requestId: String, message: String) {
+    guard let controller = topViewController() else {
+      try? core?.platformResult(requestId: requestId, result: ["confirm": true])
+      return
+    }
+    let alert = UIAlertController(
+      title: nil,
+      message: message.isEmpty ? "确定离开当前页面？" : message,
+      preferredStyle: .alert
+    )
+    alert.addAction(UIAlertAction(title: "取消", style: .cancel) { [weak self] _ in
+      try? self?.core?.platformResult(requestId: requestId, result: ["confirm": false])
+    })
+    alert.addAction(UIAlertAction(title: "确定", style: .default) { [weak self] _ in
+      try? self?.core?.platformResult(requestId: requestId, result: ["confirm": true])
+    })
+    controller.present(alert, animated: true)
+  }
+
   private func presentActionSheet(requestId: String, params: [String: Any]) {
     guard let controller = topViewController() else {
       try? core?.platformResult(requestId: requestId, result: [
@@ -3030,9 +3202,58 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
             ov.textStyle = (lower == "#ffffff" || lower == "#fff" || lower == "white") ? "white" : "black"
           }
           pageNavOverrides[targetId] = ov
-          applyDynamicNavUpdate(for: targetId)
+          applyDynamicNavUpdate(for: targetId, animation: parseNavAnimation(params["animation"]))
         }
         try core?.platformResult(requestId: requestId, result: ["errMsg": "setNavigationBarColor:ok"])
+      case "page.scrollTo":
+        let targetId = (pageId?.isEmpty == false ? pageId : nil) ?? activePageId
+        if let targetId {
+          let scrollTop = (params["scrollTop"] as? NSNumber)?.doubleValue
+          let durationMs = (params["duration"] as? NSNumber)?.intValue ?? 300
+          let selector = params["selector"] as? String
+          let offsetTop = (params["offsetTop"] as? NSNumber)?.doubleValue ?? 0
+          surfaces[targetId]?.scrollTo(
+            scrollTop: scrollTop,
+            durationMs: durationMs,
+            selector: selector,
+            offsetTop: offsetTop
+          )
+        }
+        try core?.platformResult(requestId: requestId, result: ["errMsg": "pageScrollTo:ok"])
+      case "page.backgroundColor":
+        let targetId = (pageId?.isEmpty == false ? pageId : nil) ?? activePageId
+        if let targetId {
+          applyPageBackgroundUpdate(for: targetId, params: params)
+        }
+        try core?.platformResult(requestId: requestId, result: ["errMsg": "setBackgroundColor:ok"])
+      case "page.backgroundTextStyle":
+        let targetId = (pageId?.isEmpty == false ? pageId : nil) ?? activePageId
+        if let targetId {
+          applyPageTextStyleUpdate(for: targetId, textStyle: params["textStyle"] as? String ?? "dark")
+        }
+        try core?.platformResult(requestId: requestId, result: ["errMsg": "setBackgroundTextStyle:ok"])
+      case "page.hideHomeButton":
+        let targetId = (pageId?.isEmpty == false ? pageId : nil) ?? activePageId
+        if let targetId {
+          pageHomeButtonHidden.insert(targetId)
+          applyDynamicNavUpdate(for: targetId)
+        }
+        try core?.platformResult(requestId: requestId, result: ["errMsg": "hideHomeButton:ok"])
+      case "page.orientation":
+        let targetId = (pageId?.isEmpty == false ? pageId : nil) ?? activePageId
+        if let targetId {
+          applyPageOrientationUpdate(for: targetId, orientation: params["orientation"] as? String ?? "portrait")
+        }
+        try core?.platformResult(requestId: requestId, result: ["errMsg": "ok"])
+      case "page.setWindowSize":
+        let w = (params["width"] as? NSNumber)?.doubleValue ?? 0
+        let h = (params["height"] as? NSNumber)?.doubleValue ?? 0
+        if w > 0, h > 0 {
+          updateWindowSize(width: CGFloat(w), height: CGFloat(h))
+        }
+        try core?.platformResult(requestId: requestId, result: ["errMsg": "setWindowSize:ok"])
+      case "page.confirmUnload":
+        presentUnloadConfirmAlert(requestId: requestId, message: params["message"] as? String ?? "")
       case "keyboard.hide":
         nativeKeyboard?.endEditing()
         if let pid = pageId ?? activePageId {
@@ -3439,6 +3660,17 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
   func hostDiagnostic(level: String, payload: [String: Any]) {
     let code = payload["code"] as? String ?? "HOST_CORE"
     let message = payload["message"] as? String ?? ""
+    if code == "PULL_DOWN_REFRESH_STARTED" {
+      let targetId = (payload["pageId"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? activePageId
+      if let targetId {
+        surfaces[targetId]?.setPullDownRefreshing(true)
+      }
+    } else if code == "PULL_DOWN_REFRESH_STOPPED" {
+      let targetId = (payload["pageId"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? activePageId
+      if let targetId {
+        surfaces[targetId]?.setPullDownRefreshing(false)
+      }
+    }
     HostDebug.log("native HostCore diagnostic [\(level)] \(code): \(message)")
   }
 
