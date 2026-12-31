@@ -102,6 +102,7 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
   private var nativeKeyboardPageId: String?
   private var nativeKeyboardShowToken = 0
   private var pendingNativeKeyboardShow: (requestId: String, token: Int, ownerId: String)?
+  private var webViewWebGLValidator: SkylineWebGLRenderer?
 
   var onReady: ((String) -> Void)?
   var onUIState: ((HostUIState) -> Void)?
@@ -260,8 +261,13 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
     }
     service.onCanvas = { [weak self] payload in
       guard let self else { return }
-      let pageId = (try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any])?["pageId"] as? String
-      let target = pageId ?? self.activePageId
+      let parsed = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any]
+      let pageId = parsed?["pageId"] as? String
+      let target = (pageId?.isEmpty == false ? pageId : nil) ?? self.activePageId
+      if parsed?["kind"] as? String == "release",
+         let canvasId = parsed?["canvasId"] as? String, !canvasId.isEmpty {
+        self.webViewWebGLValidator?.releaseCanvas(canvasId: "\(target ?? ""):\(canvasId)")
+      }
       if let target, let surface = self.surfaces[target] {
         surface.receiveCanvas(payload: payload)
       }
@@ -755,6 +761,8 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
     nativeKeyboardPageId = nil
     nativePicker?.dismiss(animated: false)
     nativePicker = nil
+    webViewWebGLValidator?.dispose()
+    webViewWebGLValidator = nil
     for surface in surfaces.values {
       surface.destroy()
     }
@@ -1687,6 +1695,20 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
       result = ["networkType": currentNetworkType, "errMsg": "getNetworkType:ok"]
     case "battery.infoSync":
       result = batteryPayload()
+    case "canvas.webglSync":
+      let requestedPageId = params["pageId"] as? String
+      let targetPageId = (requestedPageId?.isEmpty == false ? requestedPageId : nil) ?? activePageId
+      if let targetPageId, let skyline = surfaces[targetPageId] as? SkylineRenderSurface {
+        result = skyline.webglSync(payload: params)
+      } else {
+        let canvasId = (params["canvasId"] as? String) ?? "canvas"
+        let validator = webViewWebGLValidator ?? {
+          let created = SkylineWebGLRenderer(headless: true)
+          webViewWebGLValidator = created
+          return created
+        }()
+        result = validator.syncQuery(canvasId: "\(targetPageId ?? ""):\(canvasId)", payload: params)
+      }
     default:
       result = ["error": "unsupported synchronous host API: \(method)"]
     }

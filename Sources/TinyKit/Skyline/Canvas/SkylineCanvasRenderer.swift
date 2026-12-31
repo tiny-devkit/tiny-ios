@@ -41,9 +41,81 @@ final class SkylineCanvasRenderer {
   private var canvasTextures: [String: Int64] = [:]
   private var canvasContexts: [String: CanvasSurfaceState] = [:]
 
-  init(textureHost: SkylineTextureHost, gateway: any SkylinePageCommandGateway) {
+  private final class ImageStore: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [String: CGImage] = [:]
+
+    func get(_ id: String) -> CGImage? {
+      lock.lock()
+      defer { lock.unlock() }
+      return storage[id]
+    }
+
+    func set(_ id: String, image: CGImage?) {
+      lock.lock()
+      defer { lock.unlock() }
+      storage[id] = image
+    }
+
+    func removeAll() {
+      lock.lock()
+      defer { lock.unlock() }
+      storage.removeAll()
+    }
+  }
+
+  private let assetRoot: URL
+  private let appId: String
+  private let codec: SkylineBridgeCodec
+  private let imageStore = ImageStore()
+  private var webglRenderer: SkylineWebGLRenderer!
+  private var disposed = false
+
+  init(textureHost: SkylineTextureHost, gateway: any SkylinePageCommandGateway,
+       appRoot: URL, appId: String, codec: SkylineBridgeCodec) {
+    self.assetRoot = appRoot.appendingPathComponent("apps/\(appId)/assets").resolvingSymlinksInPath()
+    self.appId = appId
+    self.codec = codec
     self.textureHost = textureHost
     self.gateway = gateway
+    let store = self.imageStore
+    self.webglRenderer = SkylineWebGLRenderer(
+      headless: false,
+      imageLookup: { id in store.get(id) },
+      onFrameReady: { [weak self] canvasId, pixelBuffer in
+        nonisolated(unsafe) let buffer = pixelBuffer
+        DispatchQueue.main.async { [weak self] in
+          guard let self, !self.disposed else { return }
+          if let texId = self.canvasTextures[canvasId] {
+            self.textureHost.submitFrame(textureId: texId, pixelBuffer: buffer)
+          }
+        }
+      }
+    )
+  }
+
+  private func ensureTexture(for nodeId: String) -> Int64? {
+    if let existing = canvasTextures[nodeId] {
+      return existing
+    }
+    let registered = textureHost.registerTexture()
+    guard registered >= 0 else { return nil }
+    canvasTextures[nodeId] = registered
+    gateway.setTextureId(nodeId: nodeId, textureId: registered)
+    return registered
+  }
+
+  func webglSync(payload: [String: Any]) -> [String: Any] {
+    guard !disposed else {
+      return ["ok": false, "consumed": true, "value": NSNull()]
+    }
+    guard let nodeId = (payload["viewId"] as? String) ?? (payload["canvasId"] as? String),
+          !nodeId.isEmpty
+    else {
+      return ["ok": false, "consumed": true, "value": NSNull()]
+    }
+    _ = ensureTexture(for: nodeId)
+    return webglRenderer.syncQuery(canvasId: nodeId, payload: payload)
   }
 
   func receiveCanvas(payload: String) {
@@ -54,6 +126,25 @@ final class SkylineCanvasRenderer {
       !nodeId.isEmpty
     else { return }
 
+    let kind = obj["kind"] as? String
+    if kind == "image" {
+      loadImage(obj, canvasId: nodeId)
+      return
+    }
+    if kind == "webgl" {
+      guard ensureTexture(for: nodeId) != nil else { return }
+      webglRenderer.enqueueBatch(canvasId: nodeId, payload: obj)
+      return
+    }
+    if kind == "release" {
+      webglRenderer.releaseCanvas(canvasId: nodeId)
+      canvasContexts.removeValue(forKey: nodeId)
+      if let texId = canvasTextures.removeValue(forKey: nodeId) {
+        textureHost.unregisterTexture(texId)
+      }
+      return
+    }
+    guard kind == "ops" else { return }
     var width = max(1, Int((obj["width"] as? NSNumber)?.doubleValue ?? 300))
     var height = max(1, Int((obj["height"] as? NSNumber)?.doubleValue ?? 150))
     if let ops = obj["ops"] as? [[Any]] {
@@ -65,16 +156,7 @@ final class SkylineCanvasRenderer {
       }
     }
 
-    let texId: Int64
-    if let existing = canvasTextures[nodeId] {
-      texId = existing
-    } else {
-      let registered = textureHost.registerTexture()
-      guard registered >= 0 else { return }
-      canvasTextures[nodeId] = registered
-      texId = registered
-      gateway.setTextureId(nodeId: nodeId, textureId: texId)
-    }
+    guard let texId = ensureTexture(for: nodeId) else { return }
 
     let state: CanvasSurfaceState
     if let cached = canvasContexts[nodeId], cached.width == width, cached.height == height {
@@ -123,7 +205,32 @@ final class SkylineCanvasRenderer {
     textureHost.submitFrame(textureId: texId, pixelBuffer: pb)
   }
 
+  private func loadImage(_ command: [String: Any], canvasId: String) {
+    guard let id = command["imageId"] as? String, let source = command["src"] as? String else { return }
+    let prefix = "/apps/\(appId)/assets/"
+    var file: URL?
+    if let url = URL(string: source), url.scheme == "tinyapp", url.host == "app",
+       url.path.hasPrefix(prefix) {
+      let target = assetRoot.appendingPathComponent(String(url.path.dropFirst(prefix.count)))
+        .standardizedFileURL.resolvingSymlinksInPath()
+      if target.path.hasPrefix(assetRoot.path + "/") { file = target }
+    }
+    let path = file?.path
+    Task {
+      let image = await Task.detached { path.flatMap { UIImage(contentsOfFile: $0)?.cgImage } }.value
+      guard !disposed else { return }
+      imageStore.set(id, image: image)
+      codec.sendMessage(kind: "event", domain: "canvas", method: "imageResult", payload: [
+        "canvasId": canvasId, "imageId": id, "loaded": image != nil,
+        "width": image?.width ?? 0, "height": image?.height ?? 0,
+      ])
+    }
+  }
+
   func dispose() {
+    disposed = true
+    webglRenderer.dispose()
+    imageStore.removeAll()
     for texId in canvasTextures.values {
       textureHost.unregisterTexture(texId)
     }
@@ -256,6 +363,22 @@ final class SkylineCanvasRenderer {
       ctx.strokePath()
     case "clip":
       ctx.clip()
+    case "drawImage":
+      let cachedImage = op.count > 1 ? (op[1] as? String).flatMap { imageStore.get($0) } : nil
+      guard op.count == 4 || op.count == 6 || op.count == 10,
+            var image = cachedImage else { return }
+      let offset = op.count == 10 ? 6 : 2
+      if op.count == 10 {
+        guard let crop = image.cropping(to: CGRect(x: num(2), y: num(3), width: num(4), height: num(5))) else { return }
+        image = crop
+      }
+      let width = op.count == 4 ? CGFloat(image.width) : num(offset + 2)
+      let height = op.count == 4 ? CGFloat(image.height) : num(offset + 3)
+      ctx.saveGState()
+      ctx.translateBy(x: num(offset), y: num(offset + 1) + height)
+      ctx.scaleBy(x: 1, y: -1)
+      ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+      ctx.restoreGState()
     case "fillText", "strokeText":
       guard op.count >= 4, let text = op[1] as? String else { return }
       let tx = num(2)

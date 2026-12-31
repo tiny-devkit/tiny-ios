@@ -12,7 +12,7 @@ concurrency:
 
 env:
   TINY_CORE_REF: main
-  TINY_WEB_REF: main
+  TINY_HOST_REF: main
 
 jobs:
   build-host-js:
@@ -24,7 +24,7 @@ jobs:
         env:
           HEAD_BRANCH: ${{ github.head_ref || github.ref_name }}
           FALLBACK_CORE_REF: ${{ env.TINY_CORE_REF }}
-          FALLBACK_WEB_REF: ${{ env.TINY_WEB_REF }}
+          FALLBACK_HOST_REF: ${{ env.TINY_HOST_REF }}
         run: |
           resolve_ref() {
             local repo="$1"
@@ -38,10 +38,10 @@ jobs:
             echo "$fallback"
           }
           tiny_ref="$(resolve_ref tiny-devkit/tiny "$FALLBACK_CORE_REF")"
-          web_ref="$(resolve_ref tiny-devkit/tiny-web "$FALLBACK_WEB_REF")"
+          host_ref="$(resolve_ref tiny-devkit/tiny-host "$FALLBACK_HOST_REF")"
           echo "tiny=$tiny_ref" >> "$GITHUB_OUTPUT"
-          echo "tiny_web=$web_ref" >> "$GITHUB_OUTPUT"
-          echo "Resolved sibling refs: tiny=${tiny_ref}, tiny-web=${web_ref}"
+          echo "tiny_host=$host_ref" >> "$GITHUB_OUTPUT"
+          echo "Resolved sibling refs: tiny=${tiny_ref}, tiny-host=${host_ref}"
       - name: Checkout tiny-ios
         uses: actions/checkout@v4
         with:
@@ -52,12 +52,12 @@ jobs:
           repository: tiny-devkit/tiny
           ref: ${{ steps.sibling-refs.outputs.tiny }}
           path: tiny
-      - name: Checkout tiny-web
+      - name: Checkout tiny-host
         uses: actions/checkout@v4
         with:
-          repository: tiny-devkit/tiny-web
-          ref: ${{ steps.sibling-refs.outputs.tiny_web }}
-          path: tiny-web
+          repository: tiny-devkit/tiny-host
+          ref: ${{ steps.sibling-refs.outputs.tiny_host }}
+          path: tiny-host
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
         with:
@@ -83,14 +83,15 @@ jobs:
         run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
       - name: Configure meta-workspace
         run: |
-          rm -f tiny/pnpm-workspace.yaml tiny/pnpm-lock.yaml
+          rm -f tiny/pnpm-workspace.yaml tiny/pnpm-lock.yaml tiny-host/pnpm-workspace.yaml
           cat <<'EOF' > pnpm-workspace.yaml
           packages:
             - 'tiny/packages/*'
             - 'tiny/components/*'
+            - 'tiny/renderers/webview'
             - 'tiny/native/host-core-wasm'
             - 'tiny/native/skyline-css-wasm'
-            - 'tiny-web/host'
+            - 'tiny-host/packages/*'
             - 'tiny-ios/host'
           linkWorkspacePackages: true
           preferWorkspacePackages: true

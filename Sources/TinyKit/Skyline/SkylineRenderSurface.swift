@@ -114,7 +114,7 @@ final class SkylineRenderSurface: NSObject, TinyRenderSurface, SkylineNativeEven
     )
     self.canvasRenderer = SkylineCanvasRenderer(
       textureHost: session.textureHost,
-      gateway: gw
+      gateway: gw, appRoot: appRoot, appId: appId, codec: codec
     )
 
     SkylineEnginePool.shared.registerPageRoute(
@@ -142,6 +142,13 @@ final class SkylineRenderSurface: NSObject, TinyRenderSurface, SkylineNativeEven
   func receiveCanvas(payload: String) {
     guard !destroyed else { return }
     canvasRenderer.receiveCanvas(payload: payload)
+  }
+
+  func webglSync(payload: [String: Any]) -> [String: Any] {
+    guard !destroyed else {
+      return ["ok": false, "consumed": true, "value": NSNull()]
+    }
+    return canvasRenderer.webglSync(payload: payload)
   }
 
   func dismissKeyboard() {
