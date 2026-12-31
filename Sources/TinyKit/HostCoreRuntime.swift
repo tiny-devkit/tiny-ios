@@ -82,6 +82,15 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
   private var systemInfo: [String: Any] = [:]
   private var renderTemplatesSource: String?
   private var viewportSize: CGSize
+  private struct NavOverride {
+    var title: String?
+    var backgroundColor: String?
+    var textStyle: String?
+    var loading: Bool?
+  }
+
+  private var pageNavOverrides: [String: NavOverride] = [:]
+  private var currentUIState: HostUIState?
   private var nativePicker: NativePickerController?
   private var pickerSessionId: String?
   private var pickerColumns: [[String: Any]] = []
@@ -1265,6 +1274,7 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
       return
     }
     if let uiState = buildUIState(details) {
+      currentUIState = uiState
       HostDebug.log("native UIState built \(uiState.path) \(uiState.title)")
       if let targetPageId = uiState.pageId {
         if let sky = surfaces[targetPageId] as? SkylineRenderSurface,
@@ -1284,7 +1294,7 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
     }
   }
 
-  private func resolveNavConfig(forPath rawPath: String) -> (title: String, nav: NavState) {
+  private func resolveNavConfig(forPath rawPath: String, pageId: String? = nil) -> (title: String, nav: NavState) {
     let normalized = rawPath.hasPrefix("/") ? String(rawPath.dropFirst()) : rawPath
     let pages = manifest["pages"] as? [[String: Any]] ?? []
     let page = pages.first { ($0["path"] as? String) == normalized }
@@ -1292,20 +1302,53 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
       .flatMap { $0["effective"] as? [String: Any] } ?? [:]
     let pageConfig = ((page?["configuration"] as? [String: Any])?["effective"] as? [String: Any]) ?? [:]
     let merged = appWindow.merging(pageConfig) { _, new in new }
-    let title = (merged["navigationBarTitleText"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+    let ov = pageId.flatMap { pageNavOverrides[$0] }
+    let baseTitle = (merged["navigationBarTitleText"] as? String).flatMap { $0.isEmpty ? nil : $0 }
       ?? app.title
+    let title = ov?.title ?? baseTitle
+    let baseBg = (merged["navigationBarBackgroundColor"] as? String) ?? "#ffffff"
+    let baseStyle = (merged["navigationBarTextStyle"] as? String) == "white" ? "white" : "black"
     let nav = NavState(
       custom: (merged["navigationStyle"] as? String) == "custom",
-      backgroundColor: (merged["navigationBarBackgroundColor"] as? String) ?? "#ffffff",
-      textStyle: (merged["navigationBarTextStyle"] as? String) == "white" ? "white" : "black"
+      backgroundColor: ov?.backgroundColor ?? baseBg,
+      textStyle: ov?.textStyle ?? baseStyle,
+      loading: ov?.loading ?? false
     )
     return (title: title, nav: nav)
+  }
+
+  private func applyDynamicNavUpdate(for targetPageId: String) {
+    guard let cur = currentUIState else { return }
+    let navConfig = resolveNavConfig(forPath: cur.path, pageId: targetPageId)
+    let updated = HostUIState(
+      appId: cur.appId,
+      pageId: cur.pageId,
+      path: cur.path,
+      title: targetPageId == cur.pageId ? navConfig.title : cur.title,
+      canBack: cur.canBack,
+      nav: targetPageId == cur.pageId ? navConfig.nav : cur.nav,
+      tabBar: cur.tabBar
+    )
+    if let sky = surfaces[targetPageId] as? SkylineRenderSurface,
+       let sharedOwner = sky.session.hostView.superview as? TinyPageContainerView {
+      sharedOwner.updateNav(nav: navConfig.nav, title: navConfig.title, canBack: cur.canBack)
+    } else {
+      pageContainers[targetPageId]?.updateNav(
+        nav: navConfig.nav,
+        title: navConfig.title,
+        canBack: cur.canBack
+      )
+    }
+    if targetPageId == cur.pageId {
+      currentUIState = updated
+      onUIState?(updated)
+    }
   }
 
   private func buildUIState(_ details: [String: Any]) -> HostUIState? {
     let stack = details["pageStack"] as? [String] ?? []
     let currentPath = details["currentPage"] as? String ?? ""
-    let navConfig = resolveNavConfig(forPath: currentPath)
+    let navConfig = resolveNavConfig(forPath: currentPath, pageId: stack.last)
     var tabBar: TabBarState?
     if let raw = details["tabBar"],
        JSONSerialization.isValidJSONObject(raw),
@@ -1332,6 +1375,47 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
     method: String,
     payload: [String: Any]
   ) {
+    if method == "navigation.title" {
+      let targetPageId = pageId.isEmpty ? activePageId : pageId
+      let newTitle = payload["title"] as? String ?? ""
+      if let targetPageId, !newTitle.isEmpty {
+        var ov = pageNavOverrides[targetPageId] ?? NavOverride()
+        ov.title = newTitle
+        pageNavOverrides[targetPageId] = ov
+        applyDynamicNavUpdate(for: targetPageId)
+      }
+      try? core?.renderHostResult(requestId: requestId, result: ["status": "ok"])
+      return
+    }
+    if method == "navigation.loading" {
+      let targetPageId = pageId.isEmpty ? activePageId : pageId
+      let loading = (payload["loading"] as? Bool) ?? (payload["visible"] as? Bool) ?? false
+      if let targetPageId {
+        var ov = pageNavOverrides[targetPageId] ?? NavOverride()
+        ov.loading = loading
+        pageNavOverrides[targetPageId] = ov
+        applyDynamicNavUpdate(for: targetPageId)
+      }
+      try? core?.renderHostResult(requestId: requestId, result: ["status": "ok"])
+      return
+    }
+    if method == "navigation.color" {
+      let targetPageId = pageId.isEmpty ? activePageId : pageId
+      if let targetPageId {
+        var ov = pageNavOverrides[targetPageId] ?? NavOverride()
+        if let bg = payload["backgroundColor"] as? String, !bg.isEmpty {
+          ov.backgroundColor = bg
+        }
+        if let front = payload["frontColor"] as? String, !front.isEmpty {
+          let lower = front.lowercased()
+          ov.textStyle = (lower == "#ffffff" || lower == "#fff" || lower == "white") ? "white" : "black"
+        }
+        pageNavOverrides[targetPageId] = ov
+        applyDynamicNavUpdate(for: targetPageId)
+      }
+      try? core?.renderHostResult(requestId: requestId, result: ["status": "ok"])
+      return
+    }
     if method.hasPrefix("nativeView.") {
       handleNativeViewRequest(
         requestId: requestId,
@@ -2892,6 +2976,41 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
           "currentSize": 0,
           "limitSize": 10240,
         ])
+      case "navigation.title":
+        let targetId = (pageId?.isEmpty == false ? pageId : nil) ?? activePageId
+        let newTitle = params["title"] as? String ?? ""
+        if let targetId, !newTitle.isEmpty {
+          var ov = pageNavOverrides[targetId] ?? NavOverride()
+          ov.title = newTitle
+          pageNavOverrides[targetId] = ov
+          applyDynamicNavUpdate(for: targetId)
+        }
+        try core?.platformResult(requestId: requestId, result: ["errMsg": "setNavigationBarTitle:ok"])
+      case "navigation.loading":
+        let targetId = (pageId?.isEmpty == false ? pageId : nil) ?? activePageId
+        let loading = (params["visible"] as? Bool) ?? (params["loading"] as? Bool) ?? false
+        if let targetId {
+          var ov = pageNavOverrides[targetId] ?? NavOverride()
+          ov.loading = loading
+          pageNavOverrides[targetId] = ov
+          applyDynamicNavUpdate(for: targetId)
+        }
+        try core?.platformResult(requestId: requestId, result: ["errMsg": "showNavigationBarLoading:ok"])
+      case "navigation.color":
+        let targetId = (pageId?.isEmpty == false ? pageId : nil) ?? activePageId
+        if let targetId {
+          var ov = pageNavOverrides[targetId] ?? NavOverride()
+          if let bg = params["backgroundColor"] as? String, !bg.isEmpty {
+            ov.backgroundColor = bg
+          }
+          if let front = params["frontColor"] as? String, !front.isEmpty {
+            let lower = front.lowercased()
+            ov.textStyle = (lower == "#ffffff" || lower == "#fff" || lower == "white") ? "white" : "black"
+          }
+          pageNavOverrides[targetId] = ov
+          applyDynamicNavUpdate(for: targetId)
+        }
+        try core?.platformResult(requestId: requestId, result: ["errMsg": "setNavigationBarColor:ok"])
       case "keyboard.hide":
         nativeKeyboard?.endEditing()
         if let pid = pageId ?? activePageId {

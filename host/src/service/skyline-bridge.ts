@@ -2,13 +2,6 @@ import type { NativeWorkletHost } from '@tiny-devkit/manifest'
 import type { SkylineNativeBackend } from '@tiny-devkit/runtime'
 import type { HostGlobal } from './transport'
 
-/** Map a service `pageId` string (e.g. `"page-2"`) consistently to a numeric Rust page ID. */
-function parseIosNumericPageId(pageId: string): number {
-  const digits = String(pageId).replace(/\D+/g, '')
-  const parsed = Number(digits)
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 1
-}
-
 export function createIosNativeWorkletHost(host: HostGlobal): NativeWorkletHost | undefined {
   if (typeof host.__tinyWorkletCreateShared !== 'function') return undefined
   return {
@@ -35,7 +28,7 @@ export function createIosNativeWorkletHost(host: HostGlobal): NativeWorkletHost 
     },
     registerStyleMapper(params) {
       return Number(host.__tinyWorkletRegisterMapper?.(
-        parseIosNumericPageId(params.pageId),
+        params.pageId,
         params.nodeId,
         params.deps,
         params.workletHash,
@@ -48,7 +41,7 @@ export function createIosNativeWorkletHost(host: HostGlobal): NativeWorkletHost 
     },
     registerEventBinding(params) {
       host.__tinyWorkletRegisterEventBinding?.(
-        parseIosNumericPageId(params.pageId),
+        params.pageId,
         params.nodeId,
         params.eventName,
         params.workletHash,
@@ -58,7 +51,7 @@ export function createIosNativeWorkletHost(host: HostGlobal): NativeWorkletHost 
     },
     unregisterEventBinding(params) {
       host.__tinyWorkletUnregisterEventBinding?.(
-        parseIosNumericPageId(params.pageId),
+        params.pageId,
         params.nodeId,
         params.eventName,
       )

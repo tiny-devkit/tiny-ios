@@ -28,10 +28,22 @@ enum SkylineServiceBridge {
     let cancelAnim: @convention(block) (UInt32) -> Void = { sharedId in
       SkylineWorkletGateway.cancelAnimation(sharedId: sharedId)
     }
-    let registerMapper: @convention(block) (UInt32, String, [NSNumber], NSNumber, String, String) -> UInt32 = {
-      numericPageId, nodeStrId, depsNums, hashNum, asString, closureJson in
-      SkylineWorkletGateway.registerMapper(
-        numericPageId: numericPageId,
+    let resolveRoute: (String) -> (windowId: UInt32, numericPageId: UInt32)? = { pageId in
+      if let route = SkylineEnginePool.shared.resolvePageRoute(pageId: pageId) {
+        return (route.windowId, route.numericPageId)
+      }
+      if let numeric = UInt32(pageId), numeric > 0 {
+        let winId = tiny_skyline_latest_window_id()
+        if winId != 0 { return (winId, numeric) }
+      }
+      return nil
+    }
+    let registerMapper: @convention(block) (String, String, [NSNumber], NSNumber, String, String) -> UInt32 = {
+      pageId, nodeStrId, depsNums, hashNum, asString, closureJson in
+      guard let route = resolveRoute(pageId) else { return 0 }
+      return SkylineWorkletGateway.registerMapper(
+        windowId: route.windowId,
+        numericPageId: route.numericPageId,
         nodeStrId: nodeStrId,
         deps: depsNums.map { $0.uint32Value },
         workletHash: hashNum.uint64Value,
@@ -42,10 +54,12 @@ enum SkylineServiceBridge {
     let unregisterMapper: @convention(block) (UInt32) -> Void = { mapperId in
       SkylineWorkletGateway.unregisterMapper(mapperId: mapperId)
     }
-    let registerEventBinding: @convention(block) (UInt32, String, String, NSNumber, String, String) -> Void = {
-      numericPageId, nodeStrId, eventName, hashNum, asString, closureJson in
+    let registerEventBinding: @convention(block) (String, String, String, NSNumber, String, String) -> Void = {
+      pageId, nodeStrId, eventName, hashNum, asString, closureJson in
+      guard let route = resolveRoute(pageId) else { return }
       SkylineWorkletGateway.registerEventBinding(
-        numericPageId: numericPageId,
+        windowId: route.windowId,
+        numericPageId: route.numericPageId,
         nodeStrId: nodeStrId,
         eventName: eventName,
         workletHash: hashNum.uint64Value,
@@ -53,10 +67,12 @@ enum SkylineServiceBridge {
         closureJson: closureJson
       )
     }
-    let unregisterEventBinding: @convention(block) (UInt32, String, String) -> Void = {
-      numericPageId, nodeStrId, eventName in
+    let unregisterEventBinding: @convention(block) (String, String, String) -> Void = {
+      pageId, nodeStrId, eventName in
+      guard let route = resolveRoute(pageId) else { return }
       SkylineWorkletGateway.unregisterEventBinding(
-        numericPageId: numericPageId,
+        windowId: route.windowId,
+        numericPageId: route.numericPageId,
         nodeStrId: nodeStrId,
         eventName: eventName
       )

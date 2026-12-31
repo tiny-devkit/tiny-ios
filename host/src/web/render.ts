@@ -5,6 +5,7 @@ import type { TreeRenderer } from '@tiny-devkit/runtime'
 import {
   createGlassRenderEntry,
   createRenderHostEventBus,
+  installNavigationBarBridge,
   installPageLifecycleBridge,
 } from '@tiny-devkit/host-web'
 import { installRemoteCanvas } from './canvas'
@@ -131,6 +132,7 @@ function bootNativeRenderEntry(options: {
       },
     })
     installPageLifecycleBridge(runtime.connection)
+    installNavigationBarBridge(runtime.connection)
     handler.postMessage({ type: 'ready', pageId: options.pageId ?? null })
   } catch (error) {
     handler.postMessage({ type: 'error', message: String(error) })

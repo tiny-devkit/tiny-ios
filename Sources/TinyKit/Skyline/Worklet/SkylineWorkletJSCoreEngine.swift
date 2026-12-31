@@ -40,23 +40,25 @@ final class SkylineWorkletJSCoreEngine: @unchecked Sendable {
           return out;
         };
         globalThis.__tinyEvalWorklet = function(hash, code, closureJson) {
-          var fn = globalThis.__tinyWorkletCache[hash];
-          if (!fn) {
-            fn = new Function('jsThis', 'evt', 'return (' + code + ').call(jsThis, evt);');
-            globalThis.__tinyWorkletCache[hash] = fn;
+          var cacheKey = (hash && hash !== '0') ? hash : code;
+          var entry = globalThis.__tinyWorkletCache[cacheKey];
+          if (!entry || entry.code !== code) {
+            var fn = new Function('jsThis', 'evt', 'return (' + code + ').call(jsThis, evt);');
+            entry = { code: code, fn: fn };
+            globalThis.__tinyWorkletCache[cacheKey] = entry;
           }
           var parsed = closureJson ? JSON.parse(closureJson) : {};
           var updates = {};
           if (parsed && typeof parsed === 'object' && 'event' in parsed && 'closure' in parsed) {
             var wrapped = globalThis.__tinyWrapClosure(parsed.closure, updates);
             var evtArg = { detail: parsed.event, ...parsed.event };
-            var res = fn({ _closure: wrapped }, evtArg);
+            var res = entry.fn({ _closure: wrapped }, evtArg);
             if (Object.keys(updates).length > 0) {
               return JSON.stringify({ sharedUpdates: updates });
             }
             return res && typeof res === 'object' ? JSON.stringify(res) : '';
           }
-          var result = fn({ _closure: globalThis.__tinyWrapClosure(parsed, updates) }, undefined);
+          var result = entry.fn({ _closure: globalThis.__tinyWrapClosure(parsed, updates) }, undefined);
           return result && typeof result === 'object' ? JSON.stringify(result) : '';
         };
         """

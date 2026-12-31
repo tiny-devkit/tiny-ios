@@ -12,12 +12,36 @@ concurrency:
 
 env:
   TINY_CORE_REF: main
+  TINY_WEB_REF: main
 
 jobs:
   build-host-js:
     name: Build @tiny-devkit/host-ios bundles
     runs-on: ubuntu-latest
     steps:
+      - name: Resolve sibling refs
+        id: sibling-refs
+        env:
+          HEAD_BRANCH: ${{ github.head_ref || github.ref_name }}
+          FALLBACK_CORE_REF: ${{ env.TINY_CORE_REF }}
+          FALLBACK_WEB_REF: ${{ env.TINY_WEB_REF }}
+        run: |
+          resolve_ref() {
+            local repo="$1"
+            local fallback="$2"
+            if [ -n "$HEAD_BRANCH" ] && [ "$HEAD_BRANCH" != "$fallback" ]; then
+              if git ls-remote --exit-code --heads "https://github.com/${repo}.git" "refs/heads/${HEAD_BRANCH}" >/dev/null 2>&1; then
+                echo "$HEAD_BRANCH"
+                return
+              fi
+            fi
+            echo "$fallback"
+          }
+          tiny_ref="$(resolve_ref tiny-devkit/tiny "$FALLBACK_CORE_REF")"
+          web_ref="$(resolve_ref tiny-devkit/tiny-web "$FALLBACK_WEB_REF")"
+          echo "tiny=$tiny_ref" >> "$GITHUB_OUTPUT"
+          echo "tiny_web=$web_ref" >> "$GITHUB_OUTPUT"
+          echo "Resolved sibling refs: tiny=${tiny_ref}, tiny-web=${web_ref}"
       - name: Checkout tiny-ios
         uses: actions/checkout@v4
         with:
@@ -26,12 +50,13 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: tiny-devkit/tiny
-          ref: ${{ env.TINY_CORE_REF }}
+          ref: ${{ steps.sibling-refs.outputs.tiny }}
           path: tiny
       - name: Checkout tiny-web
         uses: actions/checkout@v4
         with:
           repository: tiny-devkit/tiny-web
+          ref: ${{ steps.sibling-refs.outputs.tiny_web }}
           path: tiny-web
       - name: Set up pnpm
         uses: pnpm/action-setup@v4

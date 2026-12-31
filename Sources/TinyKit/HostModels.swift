@@ -21,6 +21,31 @@ public struct NavState: Decodable, Equatable {
   public let custom: Bool
   public let backgroundColor: String
   public let textStyle: String
+  public let loading: Bool
+
+  public init(
+    custom: Bool,
+    backgroundColor: String,
+    textStyle: String,
+    loading: Bool = false
+  ) {
+    self.custom = custom
+    self.backgroundColor = backgroundColor
+    self.textStyle = textStyle
+    self.loading = loading
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case custom, backgroundColor, textStyle, loading
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    custom = try container.decode(Bool.self, forKey: .custom)
+    backgroundColor = try container.decode(String.self, forKey: .backgroundColor)
+    textStyle = try container.decode(String.self, forKey: .textStyle)
+    loading = try container.decodeIfPresent(Bool.self, forKey: .loading) ?? false
+  }
 }
 
 public struct TabBarItemState: Decodable, Identifiable, Equatable {
