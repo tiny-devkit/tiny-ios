@@ -20,14 +20,19 @@ private func skylineSessionHostEventTrampoline(
   } else {
     payloadData = Data()
   }
-  Task { @MainActor in
-    session.dispatchNativeEvent(
-      windowId: windowId,
-      numericPageId: pageId,
-      numericNodeId: nodeId,
-      eventKind: eventKind,
-      payloadData: payloadData
-    )
+  // Preserve strict FIFO ordering across rapid back-to-back native events
+  // (e.g. pointerdown -> pointermove -> pointerup) by enqueueing onto the
+  // serial main queue rather than unstructured `Task { @MainActor }`.
+  DispatchQueue.main.async {
+    MainActor.assumeIsolated {
+      session.dispatchNativeEvent(
+        windowId: windowId,
+        numericPageId: pageId,
+        numericNodeId: nodeId,
+        eventKind: eventKind,
+        payloadData: payloadData
+      )
+    }
   }
 }
 

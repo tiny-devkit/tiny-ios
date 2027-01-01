@@ -9,14 +9,24 @@ final class SkylinePageRouter: @unchecked Sendable {
   private var pendingOpsByPage: [String: [Data]] = [:]
 
   func register(pageId: String, windowId: UInt32, numericPageId: UInt32) {
-    let queued: [Data]
+    // Drain all pre-mount TSNO batches in strict FIFO order BEFORE publishing
+    // `pageLookup[pageId]`. Because `ServiceEngine` runs on a background serial
+    // queue, publishing the route before draining would let a concurrent patch
+    // (such as `<nav-bar>` `attached()` `setData({ statusBarHeight })`) apply
+    // before the queued `CreateElement` batch and get dropped or overwritten.
     lock.lock()
-    pageLookup[pageId] = (windowId, numericPageId)
-    queued = pendingOpsByPage.removeValue(forKey: pageId) ?? []
-    lock.unlock()
-
-    for tsnoData in queued {
-      applyOpsBinary(windowId: windowId, numericPageId: numericPageId, tsnoData: tsnoData)
+    while true {
+      let queued = pendingOpsByPage.removeValue(forKey: pageId) ?? []
+      if queued.isEmpty {
+        pageLookup[pageId] = (windowId, numericPageId)
+        lock.unlock()
+        return
+      }
+      lock.unlock()
+      for tsnoData in queued {
+        applyOpsBinary(windowId: windowId, numericPageId: numericPageId, tsnoData: tsnoData)
+      }
+      lock.lock()
     }
   }
 
@@ -39,6 +49,19 @@ final class SkylinePageRouter: @unchecked Sendable {
     let ids = Array(Set(pageLookup.values.map(\.windowId)))
     lock.unlock()
     return ids
+  }
+
+  func applyOrQueueOpsBinary(pageId: String, bytes: UnsafePointer<UInt8>, count: Int) {
+    lock.lock()
+    let route = pageLookup[pageId]
+    if route == nil {
+      pendingOpsByPage[pageId, default: []].append(Data(bytes: bytes, count: count))
+    }
+    lock.unlock()
+
+    if let route {
+      _ = tiny_skyline_page_apply_ops_binary(route.windowId, route.numericPageId, bytes, count)
+    }
   }
 
   func applyOrQueueOpsBinary(pageId: String, tsnoData: Data) {

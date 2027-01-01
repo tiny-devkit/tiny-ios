@@ -77,6 +77,7 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
   private var interactiveBackPreviousId: String?
   private var interactiveBackCurrentId: String?
   private var finished = false
+  private var closed = false
   private var meta: [String: Any] = [:]
   private var manifest: [String: Any] = [:]
   private var systemInfo: [String: Any] = [:]
@@ -249,30 +250,37 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
     }
 
     service.onFrame = { [weak self] frame in
-      guard let self, let core = self.core else { return }
-      do {
-        try core.receiveServiceFrame(frame)
-      } catch {
-        self.fail("HostCore service event failed: \(error)")
+      MainActor.assumeIsolated {
+        guard let self, !self.closed, let core = self.core else { return }
+        do {
+          try core.receiveServiceFrame(frame)
+        } catch {
+          self.fail("HostCore service event failed: \(error)")
+        }
       }
     }
     service.onError = { [weak self] message in
-      self?.fail("JSCore service error: \(message)")
+      MainActor.assumeIsolated {
+        guard let self, !self.closed else { return }
+        self.fail("JSCore service error: \(message)")
+      }
     }
     service.onLog = { level, message in
       HostDebug.log("native service [\(level)] \(message)")
     }
     service.onCanvas = { [weak self] payload in
-      guard let self else { return }
-      let parsed = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any]
-      let pageId = parsed?["pageId"] as? String
-      let target = (pageId?.isEmpty == false ? pageId : nil) ?? self.activePageId
-      if parsed?["kind"] as? String == "release",
-         let canvasId = parsed?["canvasId"] as? String, !canvasId.isEmpty {
-        self.webViewWebGLValidator?.releaseCanvas(canvasId: "\(target ?? ""):\(canvasId)")
-      }
-      if let target, let surface = self.surfaces[target] {
-        surface.receiveCanvas(payload: payload)
+      MainActor.assumeIsolated {
+        guard let self, !self.closed else { return }
+        let parsed = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any]
+        let pageId = parsed?["pageId"] as? String
+        let target = (pageId?.isEmpty == false ? pageId : nil) ?? self.activePageId
+        if parsed?["kind"] as? String == "release",
+           let canvasId = parsed?["canvasId"] as? String, !canvasId.isEmpty {
+          self.webViewWebGLValidator?.releaseCanvas(canvasId: "\(target ?? ""):\(canvasId)")
+        }
+        if let target, let surface = self.surfaces[target] {
+          surface.receiveCanvas(payload: payload)
+        }
       }
     }
 
@@ -283,7 +291,18 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
       appRoot: appRoot,
       hostInfo: systemInfo,
       syncHostCall: { [weak self] method, payload in
-        self?.handleSyncHostCall(method: method, payload: payload) ?? "null"
+        if Thread.isMainThread {
+          return MainActor.assumeIsolated {
+            guard let self, !self.closed else { return "null" }
+            return self.handleSyncHostCall(method: method, payload: payload)
+          }
+        }
+        return DispatchQueue.main.sync {
+          MainActor.assumeIsolated {
+            guard let self, !self.closed else { return "null" }
+            return self.handleSyncHostCall(method: method, payload: payload)
+          }
+        }
       }
     )
     let serviceBootEnd = CACurrentMediaTime()
@@ -759,6 +778,8 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
   }
 
   func close() {
+    closed = true
+    service.stop()
     NotificationCenter.default.removeObserver(self)
     cancelPendingNativeKeyboardShow(reason: "host closed")
     nativeKeyboard?.dismiss(suppressBlur: true)
@@ -783,7 +804,6 @@ final class HostCoreRuntime: NSObject, HostCoreActionSink {
     networkMonitor?.cancel()
     networkMonitor = nil
     core = nil
-    service.stop()
   }
 
   private func startNetworkMonitor() {

@@ -12,12 +12,13 @@ import tiny_host_core_ffiFFI
 @MainActor
 final class SkylineEnginePool {
   static let shared = SkylineEnginePool()
+  nonisolated static let sharedRouter = SkylinePageRouter()
 
   private var engineGroup = FlutterEngineGroup(name: "tiny.skyline.group", project: nil)
   private var engineGroupNeedsReset = false
   private var tracingEnabled = false
   private var drainedSpansBuffer: [[String: Any]] = []
-  let router = SkylinePageRouter()
+  var router: SkylinePageRouter { Self.sharedRouter }
 
   private init() {
     _ = tiny_skyline_ffi_ensure_linked()

@@ -308,7 +308,10 @@ final class TinyKitTests: XCTestCase {
     demoView.frame = CGRect(x: 0, y: 0, width: 375, height: 720)
     demoView.layoutIfNeeded()
     demoProgram.setVisible(true)
-    try await Task.sleep(nanoseconds: 1_200_000_000)
+    for _ in 0..<60 where SkylineEnginePool.shared.resolvePageRoute(pageId: "page-1") == nil {
+      try await Task.sleep(nanoseconds: 100_000_000)
+    }
+    try await Task.sleep(nanoseconds: 400_000_000)
 
     guard let skyRoute = SkylineEnginePool.shared.resolvePageRoute(pageId: "page-1") else {
       XCTFail("parity-demo button page-1 not registered in SkylineEnginePool")
@@ -393,6 +396,29 @@ final class TinyKitTests: XCTestCase {
       let p2Tree = try XCTUnwrap(inspectTree(windowId: p2.windowId, pageId: p2.numericPageId))
       let p2Json = String(data: try JSONSerialization.data(withJSONObject: p2Tree), encoding: .utf8) ?? ""
       XCTAssertTrue(p2Json.contains("flex-direction"), "Page 2 must contain flex-direction text, got: \(p2Json.prefix(400))")
+
+      // Regression guard: `syncHostCall` must stay active after initial page load (`finished`),
+      // so `<nav-bar>` `attached()` on navigated pages receives the real `statusBarHeight`
+      // from `wx.getWindowInfo()` instead of falling back to the 44px default.
+      func findNavBarHeight(in node: Any) -> Double? {
+        guard let dict = node as? [String: Any] else { return nil }
+        if let classes = dict["classes"] as? [String], classes.contains("nav-bar"),
+           let rect = dict["rect"] as? [String: Any],
+           let h = (rect["height"] as? NSNumber)?.doubleValue {
+          return h
+        }
+        if let children = dict["children"] as? [Any] {
+          for child in children {
+            if let found = findNavBarHeight(in: child) { return found }
+          }
+        }
+        return nil
+      }
+      let p1NavHeight = try XCTUnwrap(findNavBarHeight(in: navTree), "Page 1 must render .nav-bar")
+      let p2NavHeight = try XCTUnwrap(findNavBarHeight(in: p2Tree), "Page 2 must render .nav-bar")
+      let expectedNavHeight = Double(navProgram.systemInfo.safeAreaTop) + 44.0 + 1.0
+      XCTAssertEqual(p1NavHeight, expectedNavHeight, accuracy: 1.5, "Page 1 nav-bar height must include live safeAreaTop")
+      XCTAssertEqual(p2NavHeight, expectedNavHeight, accuracy: 1.5, "Page 2 nav-bar height must match live safeAreaTop after navigateTo (got \(p2NavHeight), expected \(expectedNavHeight))")
     }
 
     // Navigate back -> must cleanly pop page-2 without crashing!
@@ -616,7 +642,10 @@ final class TinyKitTests: XCTestCase {
       activeProgramView = view
       view.layoutIfNeeded()
       program.setVisible(true)
-      try await Task.sleep(nanoseconds: 1_000_000_000)
+      for _ in 0..<60 where SkylineEnginePool.shared.resolvePageRoute(pageId: "page-1") == nil {
+        try await Task.sleep(nanoseconds: 100_000_000)
+      }
+      try await Task.sleep(nanoseconds: 400_000_000)
       guard let route = SkylineEnginePool.shared.resolvePageRoute(pageId: "page-1") else {
         program.close()
         XCTFail("\(firstPage): page-1 not registered in SkylineEnginePool")
@@ -1394,7 +1423,7 @@ final class TinyKitTests: XCTestCase {
   }
 
   /// Minimal TSNO v1 encoder for Swift unit tests verifying `tiny_skyline_page_apply_ops_binary`.
-  private static func encodeTsno(_ ops: [[String: Any]]) -> [UInt8] {
+  static func encodeTsno(_ ops: [[String: Any]]) -> [UInt8] {
     var body: [UInt8] = []
     var strings: [String] = []
     var strIdx: [String: UInt32] = [:]
@@ -1441,6 +1470,10 @@ final class TinyKitTests: XCTestCase {
         u8(0x10)
         str(op["parent"] as? String ?? "")
         str(op["child"] as? String ?? "")
+      case "setStyle":
+        u8(0x24)
+        str(op["id"] as? String ?? "")
+        str(op["value"] as? String ?? "")
       case "setStyleScope":
         u8(0x27)
         str(op["id"] as? String ?? "")

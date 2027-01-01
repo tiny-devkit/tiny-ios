@@ -5,14 +5,16 @@ import tiny_host_core_ffiFFI
 /// Installs Skyline Worklet & direct Skyline Composed-backend host bindings into
 /// the mini-program `ServiceEngine` `JSContext`, keeping `ServiceEngine` free of
 /// direct `tiny_host_core_ffiFFI` imports.
-@MainActor
+///
+/// All installed callbacks run on `ServiceEngine`'s dedicated background JS queue
+/// and touch only thread-safe `SkylinePageRouter` + Rust `Mutex`-guarded FFI APIs.
 enum SkylineServiceBridge {
-  static func install(in context: JSContext) {
-    installWorkletGlobals(in: context)
-    installSkylineBackendGlobals(in: context)
+  static func install(in context: JSContext, router: SkylinePageRouter = SkylineEnginePool.sharedRouter) {
+    installWorkletGlobals(in: context, router: router)
+    installSkylineBackendGlobals(in: context, router: router)
   }
 
-  private static func installWorkletGlobals(in context: JSContext) {
+  private static func installWorkletGlobals(in context: JSContext, router: SkylinePageRouter) {
     let createShared: @convention(block) (String) -> UInt32 = { initialJson in
       SkylineWorkletGateway.createShared(initialJson: initialJson)
     }
@@ -29,7 +31,7 @@ enum SkylineServiceBridge {
       SkylineWorkletGateway.cancelAnimation(sharedId: sharedId)
     }
     let resolveRoute: (String) -> (windowId: UInt32, numericPageId: UInt32)? = { pageId in
-      if let route = SkylineEnginePool.shared.resolvePageRoute(pageId: pageId) {
+      if let route = router.resolve(pageId: pageId) {
         return (route.windowId, route.numericPageId)
       }
       if let numeric = UInt32(pageId), numeric > 0 {
@@ -89,7 +91,7 @@ enum SkylineServiceBridge {
     context.setObject(unregisterEventBinding, forKeyedSubscript: "__tinyWorkletUnregisterEventBinding" as NSString)
   }
 
-  private static func installSkylineBackendGlobals(in context: JSContext) {
+  private static func installSkylineBackendGlobals(in context: JSContext, router: SkylinePageRouter) {
     // Zero-JSON TypedArray pointer handoff via JavaScriptCore C API (ADR-0037 Phase 2B).
     let applyOpsBinary: @convention(block) (String, JSValue) -> Void = { pageId, jsBytes in
       guard let ctxRef = jsBytes.context?.jsGlobalContextRef,
@@ -103,29 +105,17 @@ enum SkylineServiceBridge {
       guard exc == nil, let basePtr = JSObjectGetTypedArrayBytesPtr(ctxRef, objRef, &exc), exc == nil else {
         return
       }
-      let slicePtr = basePtr.advanced(by: byteOffset)
-      if let route = SkylineEnginePool.shared.resolvePageRoute(pageId: pageId) {
-        // Hot path: zero-copy direct pointer into Rust `tiny_skyline_page_apply_ops_binary`.
-        _ = tiny_skyline_page_apply_ops_binary(
-          route.windowId,
-          route.numericPageId,
-          slicePtr.assumingMemoryBound(to: UInt8.self),
-          byteLen
-        )
-      } else {
-        // Pre-mount queue: copy only when page surface has not attached yet.
-        SkylineEnginePool.shared.applyOrQueueOpsBinary(
-          pageId: pageId,
-          tsnoData: Data(bytes: slicePtr, count: byteLen)
-        )
-      }
+      let slicePtr = basePtr.advanced(by: byteOffset).assumingMemoryBound(to: UInt8.self)
+      // Atomic check-or-queue preserves strict FIFO ordering against `register()` draining
+      // pre-mount batches on the main actor while remaining zero-copy on the hot path.
+      router.applyOrQueueOpsBinary(pageId: pageId, bytes: slicePtr, count: byteLen)
     }
     let clearStyles: @convention(block) (String) -> Void = { pageId in
-      guard let route = SkylineEnginePool.shared.resolvePageRoute(pageId: pageId) else { return }
+      guard let route = router.resolve(pageId: pageId) else { return }
       _ = tiny_skyline_page_clear_style_sheets(route.windowId, route.numericPageId)
     }
     let appendStyle: @convention(block) (String, String, String, UInt32) -> Void = { pageId, stylePath, content, scopeId in
-      guard let route = SkylineEnginePool.shared.resolvePageRoute(pageId: pageId) else { return }
+      guard let route = router.resolve(pageId: pageId) else { return }
       skylineWithUtf8Bytes(stylePath) { pPtr, pLen in
         skylineWithUtf8Bytes(content) { cPtr, cLen in
           _ = tiny_skyline_page_append_source_stylesheet(

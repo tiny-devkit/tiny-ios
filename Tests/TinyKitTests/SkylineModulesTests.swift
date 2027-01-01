@@ -222,4 +222,65 @@ final class SkylineModulesTests: XCTestCase {
     // Default container stays untouched at y=103 even alongside a custom page.
     XCTAssertEqual(defaultContent.frame.origin.y, 103)
   }
+
+  func testSkylinePageRouterDrainsQueuedOpsInStrictFIFOOrder() throws {
+    let winId = tiny_skyline_window_create(402, 874, 3)
+    XCTAssertNotEqual(winId, 0)
+    defer { _ = tiny_skyline_window_destroy(winId) }
+    XCTAssertEqual(tiny_skyline_page_create(winId, 1, 402, 874, 3), TINY_SKYLINE_OK)
+
+    let router = SkylinePageRouter()
+    let pageId = "page-fifo"
+
+    // Queue initial tree creation (height: 89px) followed by an attached() patch (height: 107px)
+    // BEFORE the page route is registered.
+    let batch1 = Data(TinyKitTests.encodeTsno([
+      ["op": "createElement", "id": "root", "tag": "page", "stylingName": "page"],
+      ["op": "setRoot", "id": "root"],
+      ["op": "createElement", "id": "nav", "tag": "view", "stylingName": "view"],
+      ["op": "setStyle", "id": "nav", "value": "width:402px;height:89px;"],
+      ["op": "appendChild", "parent": "root", "child": "nav"],
+    ]))
+    let batch2 = Data(TinyKitTests.encodeTsno([
+      ["op": "setStyle", "id": "nav", "value": "width:402px;height:107px;"],
+    ]))
+    let batch3 = Data(TinyKitTests.encodeTsno([
+      ["op": "setStyle", "id": "nav", "value": "width:402px;height:120px;"],
+    ]))
+
+    router.applyOrQueueOpsBinary(pageId: pageId, tsnoData: batch1)
+    router.applyOrQueueOpsBinary(pageId: pageId, tsnoData: batch2)
+    XCTAssertNil(router.resolve(pageId: pageId))
+
+    router.register(pageId: pageId, windowId: winId, numericPageId: 1)
+    XCTAssertNotNil(router.resolve(pageId: pageId))
+
+    func measureNavHeight() throws -> Double {
+      let idsJson = Array("[\"nav\"]".utf8)
+      var outPtr: UnsafeMutablePointer<UInt8>?
+      var outLen = 0
+      XCTAssertEqual(
+        idsJson.withUnsafeBufferPointer { buf in
+          tiny_skyline_page_measure_json(winId, 1, buf.baseAddress, buf.count, &outPtr, &outLen)
+        },
+        TINY_SKYLINE_OK
+      )
+      let ptr = try XCTUnwrap(outPtr)
+      defer { tiny_skyline_free_buffer(ptr, outLen) }
+      let rects = try XCTUnwrap(
+        JSONSerialization.jsonObject(with: Data(bytes: ptr, count: outLen)) as? [String: [String: Any]]
+      )
+      return (rects["nav"]?["height"] as? NSNumber)?.doubleValue ?? 0
+    }
+
+    XCTAssertEqual(try measureNavHeight(), 107.0, accuracy: 0.5)
+
+    // Subsequent zero-copy pointer delivery applies directly after drained pre-mount batches.
+    batch3.withUnsafeBytes { raw in
+      let base = raw.bindMemory(to: UInt8.self).baseAddress!
+      router.applyOrQueueOpsBinary(pageId: pageId, bytes: base, count: batch3.count)
+    }
+    XCTAssertEqual(try measureNavHeight(), 120.0, accuracy: 0.5)
+    router.unregister(pageId: pageId)
+  }
 }
